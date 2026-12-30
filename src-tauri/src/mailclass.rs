@@ -71,7 +71,9 @@ const ATS_SENDERS: &[&str] = &[
     "calendly.com", "wellfound.com", "ycombinator.com", "jazzhr.com", "teamtailor.com", "pinpointhq.com", "personio.de", "avature.net",
 ];
 /// Job-alert and marketing senders: about jobs, but not about an application.
-const ALERT_SENDERS: &[&str] = &["jobalerts-noreply@linkedin.com", "jobs-listings@linkedin.com", "alert@indeed.com", "noreply@glassdoor.com", "jobs-noreply@linkedin.com", "messages-noreply@linkedin.com", "invitations@linkedin.com", "news@", "newsletter", "digest@"];
+const ALERT_SENDERS: &[&str] = &["jobalerts-noreply@linkedin.com", "jobs-listings@linkedin.com", "alert@indeed.com", "noreply@glassdoor.com", "messages-noreply@linkedin.com", "invitations@linkedin.com", "news@", "newsletter", "digest@", "marketing@", "hello@simplify.jobs"];
+/// LinkedIn sends both job alerts and "your application was sent" from this address; only the second is an application.
+const LINKEDIN_JOBS: &str = "jobs-noreply@linkedin.com";
 
 struct Rule {
     kind: Kind,
@@ -88,6 +90,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         r(Kind::Rejected, r"(not|unable to) (to )?(offer you|proceed with your (application|candidacy))|will not be (proceeding|moving|progressing)|no longer (being )?considered|not (been )?selected", 2.5),
         r(Kind::Rejected, r"(position|role|requisition) (has been|was) (filled|closed|cancelled)|decided not to (move|proceed)", 2.0),
         r(Kind::Rejected, r"regret to inform|we.?ve decided to go (in )?(a|another) direction", 2.5),
+        r(Kind::Rejected, r"(decided|chosen) to (pursue|move forward with|proceed with) (other|another|a different) (candidates?|applicants?)|not (to )?be moving forward with your|we.?re (not|unable to) (able to )?(move|moving) (you )?forward|isn.?t a match at this time|won.?t be (moving|progressing)", 2.5),
         // Offers.
         r(Kind::Offer, r"(pleased|delighted|excited|happy) to (extend|offer you)|offer letter|extend (you )?an offer|your offer (from|with|at)", 3.0),
         // Interviews.
@@ -102,6 +105,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         // Confirmations.
         r(Kind::Applied, r"thank(s| you) for (applying|your application|submitting)|(we|we.ve) (have )?received your application|application (has been )?(received|submitted)|successfully (applied|submitted)", 2.4),
         r(Kind::Applied, r"thank(s| you) for (your )?interest in|your application (to|for) .{0,60} (is|was) (received|in)", 1.4),
+        r(Kind::Applied, r"your application was sent to|application (is|has been) (in|under) review|we.?ve got your application|we have your application|confirm(ing)? (that )?we.?ve received|application submitted", 2.4),
         // Not about an application.
         r(Kind::NotJob, r"job alert|jobs you may be interested|recommended jobs|new jobs (for|matching)|unsubscribe from (these|job) (alerts|emails)|weekly digest|is hiring|people also viewed", 2.2),
     ]
@@ -113,7 +117,9 @@ pub fn classify(from: &str, subject: &str, body: &str) -> Verdict {
     let subject_l = subject.to_lowercase();
     let text = format!("{subject}\n{}", body.chars().take(6000).collect::<String>());
     let from_ats = ATS_SENDERS.iter().any(|d| from_l.contains(d));
-    let alert = ALERT_SENDERS.iter().any(|d| from_l.contains(d));
+    let linkedin_applied = from_l.contains(LINKEDIN_JOBS) && Regex::new(r"(?i)your application was (sent|submitted|viewed)|you applied (to|for)|application (sent|submitted) to").unwrap().is_match(&text);
+    let alert = !linkedin_applied && (ALERT_SENDERS.iter().any(|d| from_l.contains(d)) || from_l.contains(LINKEDIN_JOBS));
+    let from_ats = from_ats || linkedin_applied;
     let mut scores: Vec<(Kind, f32)> = vec![];
     for rule in RULES.iter() {
         let hits = rule.re.find_iter(&text).count().min(3) as f32;
@@ -172,34 +178,102 @@ fn dampen(scores: &mut [(Kind, f32)], k: Kind, by: f32) {
 /// Company and role from the usual phrasings: "Your application to Stripe", "Thank you for applying to the
 /// Software Engineer position at Stripe", "Stripe Recruiting <no-reply@greenhouse.io>".
 pub fn extract_company_role(from: &str, subject: &str, body: &str) -> (Option<String>, Option<String>) {
-    static ROLE_AT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:[Ff]or|[Tt]o) (?:the |our |a )?(?P<role>[A-Z][\w/&+.,() -]{2,70}?) (?:position |role |opening |job )?(?:at|with) (?P<co>[A-Z][\w&.' -]{1,40}?)(?:[.!,\n]| -| team|$)").unwrap());
-    static AT_CO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:application|applying|interest|interview|candidacy)(?: \w+){0,3} (?:to|at|with) (?P<co>[A-Z][\w&.' -]{1,40}?)(?:[.!,\n]| -| team| for|$)").unwrap());
+    static ROLE_AT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:[Ff]or|[Tt]o) (?:the |our |a )?(?P<role>[A-Z\[][\w/&+.,()\[\] -]{2,70}?) (?:position |role |opening |job )?(?:at|with) (?P<co>[A-Z][\w&.' -]{1,40}?)(?:[.!,\n]| -| team|$)").unwrap());
+    // Only the keywords ignore case: the company must start with a capital ("applying to the Software…" isn't a company).
+    static AT_CO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i:application|applying|applied|interest|interview|candidacy|offer)(?: \w+){0,3} (?i:to|at|with|in|from) (?P<co>[A-Z][\w&.' -]{1,40}?)(?:[.!,?\n]| -| team| for| and|$)").unwrap());
+    // "Roblox has invited you…", "Affirm would like to invite you…"
+    static INVITES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)(?:^|[.!] |\b(?:Hi|Hello|Dear) \w+, )(?P<co>[A-Z][\w&.' -]{1,40}?) (?:has invited you|would like to invite you|invites you|is inviting you|would like to schedule)").unwrap());
+    // Subjects like "Notion - next steps", "Roblox | Application Update", "IMC: Online Assessment".
+    static SUBJ_CO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:Re: |Fwd?: )?(?P<co>[A-Z][\w&.' ]{1,30}?) ?(?:-|\||:|–) ").unwrap());
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\s*"?(?P<name>[^"<@]+?)"?\s*<"#).unwrap());
     let text = format!("{subject}\n{}", body.chars().take(1500).collect::<String>());
+    let from_l = from.to_lowercase();
+    let addr = from_l.rsplit('<').next().unwrap_or(&from_l).trim_end_matches('>').trim().to_string();
+    let domain = addr.rsplit('@').next().unwrap_or("").to_string();
+    // Scheduling and test tools write on a company's behalf: their own name is never the company.
+    const VENDORS: &[&str] = &["codesignal", "hackerrank", "goodtime", "calendly", "codility", "karat", "hirevue", "coderpad", "testgorilla", "linkedin", "workday", "greenhouse", "lever", "ashby", "smartrecruiters", "icims", "indeed", "glassdoor", "gem", "paradox", "rippling", "jobvite", "taleo", "workable"];
+    let generic_name = |n: &str| {
+        let l = n.to_lowercase();
+        ["no-reply", "noreply", "notifications", "do not reply", "donotreply", "scheduling", "recruiting team", "talent team", "careers"].iter().any(|g| l == *g || l.contains(g)) || VENDORS.iter().any(|v| l.contains(v))
+    };
+    let via_tool = ATS_SENDERS.iter().any(|d| domain.ends_with(d)) || domain.contains("linkedin.com") || domain.contains("workday");
+    let personal_mail = ["gmail.com", "outlook.com", "yahoo.com", "hotmail.com", "icloud.com"].contains(&domain.as_str());
     let mut role = None;
     let mut company = None;
     if let Some(c) = ROLE_AT.captures(&text) {
         role = c.name("role").map(|m| m.as_str().trim().trim_end_matches(" position").to_string());
         company = c.name("co").map(|m| m.as_str().trim().to_string());
     }
+    let ok = |c: &str| !generic_name(c) && !c.to_lowercase().starts_with("the ") && c.split_whitespace().count() <= 5;
     if company.is_none() {
-        company = AT_CO.captures(&text).and_then(|c| c.name("co")).map(|m| m.as_str().trim().to_string());
+        company = INVITES.captures(&text).and_then(|c| c.name("co")).map(|m| m.as_str().trim().to_string()).filter(|c| ok(c));
     }
     if company.is_none() {
-        // "Stripe Recruiting", "Talent at Ramp", "Notion Careers" → the company name.
+        company = AT_CO.captures_iter(&text).filter_map(|c| c.name("co").map(|m| m.as_str().trim().to_string())).find(|c| ok(c));
+    }
+    if company.is_none() {
+        company = SUBJ_CO.captures(subject).and_then(|c| c.name("co")).map(|m| m.as_str().trim().to_string())
+            .filter(|c| ok(c) && !["re", "fwd", "update", "application", "interview", "invitation", "your", "thank you", "thanks"].contains(&c.to_lowercase().as_str()));
+    }
+    // A company's own mail server says who it is: jane.kim@notion.so → Notion. A person's name in the sender
+    // ("Sam Lee <sam@imc.com>") is not.
+    if company.is_none() && !via_tool && !personal_mail && !domain.is_empty() {
+        let parts: Vec<&str> = domain.split('.').collect();
+        if parts.len() >= 2 {
+            let base = parts[parts.len() - 2];
+            let base = if ["co", "com"].contains(&base) && parts.len() >= 3 { parts[parts.len() - 3] } else { base };
+            if base.len() >= 2 && !VENDORS.contains(&base) {
+                company = Some(if base.len() <= 4 { base.to_uppercase() } else { let mut c = base.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() });
+            }
+        }
+    }
+    if company.is_none() && via_tool {
+        // "Stripe Recruiting <no-reply@greenhouse.io>", "Talent at Ramp", "Notion Careers" → the company name.
         if let Some(n) = NAME.captures(from).and_then(|c| c.name("name")) {
             let n = n.as_str();
             static SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*(recruiting|recruitment|talent( acquisition| team)?|careers|hiring( team)?|jobs|people( team| ops)?|hr|team)\s*$").unwrap());
             static PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(talent|recruiting|careers|hiring|the) (at|@) ").unwrap());
             let c = PREFIX.replace(&SUFFIX.replace(n, ""), "").trim().to_string();
-            let generic = ["no-reply", "noreply", "greenhouse", "lever", "workday", "ashby", "notifications", "do not reply", "donotreply", "smartrecruiters", "icims"];
-            if !c.is_empty() && !generic.iter().any(|g| c.to_lowercase().contains(g)) && c.split_whitespace().count() <= 4 {
+            if !c.is_empty() && ok(&c) && c.split_whitespace().count() <= 4 {
                 company = Some(c);
             }
         }
     }
-    let clean = |s: String| s.trim_matches(|c: char| !c.is_alphanumeric() && c != ')' ).to_string();
+    if company.is_none() && !via_tool && !personal_mail {
+        // A named team at a company's own domain we couldn't read: still better than nothing.
+        if let Some(n) = NAME.captures(from).and_then(|c| c.name("name")) {
+            static TEAMISH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(recruiting|talent|careers|hiring)").unwrap());
+            let n = n.as_str().trim();
+            if TEAMISH.is_match(n) {
+                static SUFFIX2: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*(recruiting|recruitment|talent( acquisition| team)?|careers|hiring( team)?)\s*$|^(talent|recruiting|careers) (at|@) ").unwrap());
+                let c = SUFFIX2.replace_all(n, "").trim().to_string();
+                if !c.is_empty() && ok(&c) {
+                    company = Some(c);
+                }
+            }
+        }
+    }
+    let clean = |s: String| s.trim_matches(|c: char| !c.is_alphanumeric() && c != ')' && c != ']').to_string();
     (company.map(clean).filter(|c| c.len() > 1), role.map(clean).filter(|r| r.len() > 2))
+}
+
+/// Whether two company names mean the same company: "IMC" and "IMC Trading", "Stripe, Inc." and "Stripe",
+/// but not "Notion" and "Notional". One name's words must be the start of the other's.
+pub fn same_company(a: &str, b: &str) -> bool {
+    let (ka, kb) = (company_key(a), company_key(b));
+    if ka.is_empty() || kb.is_empty() {
+        return false;
+    }
+    if ka == kb {
+        return true;
+    }
+    let words = |s: &str| -> Vec<String> {
+        s.to_lowercase().replace(['.', ',', '\''], " ").split_whitespace()
+            .filter(|w| !["inc", "llc", "ltd", "corp", "corporation", "co", "the", "technologies", "labs", "hq", "ai"].contains(w)).map(String::from).collect()
+    };
+    let (wa, wb) = (words(a), words(b));
+    let (short, long) = if wa.len() <= wb.len() { (&wa, &wb) } else { (&wb, &wa) };
+    !short.is_empty() && long.starts_with(short) && short.concat().len() >= 3
 }
 
 /// Normalized company name for matching an email to an application.
@@ -219,7 +293,7 @@ mod tests {
 
     #[test]
     fn confirmations() {
-        assert_eq!(kind("Stripe <no-reply@greenhouse.io>", "Thank you for applying to Stripe", "Hi Rahul, thanks for applying to the Software Engineer, New Grad position at Stripe. Our team will review your application and if your experience matches, we'll reach out to schedule an interview."), Some(Kind::Applied));
+        assert_eq!(kind("Stripe <no-reply@greenhouse.io>", "Thank you for applying to Stripe", "Hi Alex, thanks for applying to the Software Engineer, New Grad position at Stripe. Our team will review your application and if your experience matches, we'll reach out to schedule an interview."), Some(Kind::Applied));
         assert_eq!(kind("Ramp Recruiting <no-reply@hire.lever.co>", "We received your application", "We have received your application for Backend Engineer at Ramp."), Some(Kind::Applied));
     }
 
@@ -232,7 +306,7 @@ mod tests {
 
     #[test]
     fn interviews_and_assessments() {
-        assert_eq!(kind("Jane Doe <jane@figma.com>", "Figma - next steps", "Hi Rahul, I'd love to schedule a phone screen with you this week. Please share your availability or pick a time here: https://calendly.com/jane"), Some(Kind::Interview));
+        assert_eq!(kind("Jane Doe <jane@figma.com>", "Figma - next steps", "Hi Alex, I'd love to schedule a phone screen with you this week. Please share your availability or pick a time here: https://calendly.com/jane"), Some(Kind::Interview));
         assert_eq!(kind("Scale AI <no-reply@hackerrank.com>", "Scale AI Online Assessment", "You've been invited to complete the coding challenge for Machine Learning Engineer at Scale AI. Please complete the assessment within 7 days."), Some(Kind::Assessment));
     }
 

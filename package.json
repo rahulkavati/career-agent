@@ -2,6 +2,13 @@
   "name": "career-agent",
   "private": true,
   "version": "0.1.0",
+  "description": "Local-first desktop AI career agent: finds jobs that fit you, tailors your resume, fills applications and tracks replies. No account, bring your own AI key.",
+  "author": "Rahul Kavati (https://github.com/rahulkavati)",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rahulkavati/career-agent.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",

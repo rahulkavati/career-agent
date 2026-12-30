@@ -12,3 +12,12 @@ src-tauri/gen/
 diag.txt
 search-diag.txt
 *.tsbuildinfo
+
+# Google client for builds (see docs/google-oauth.md)
+google-client.env
+form-snapshots/
+dev-bridge/
+
+# Local release helper
+publish.command
+publish.log

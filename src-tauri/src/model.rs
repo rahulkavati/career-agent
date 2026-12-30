@@ -8,13 +8,49 @@ pub struct Profile {
     pub email: String,
     pub phone: String,
     pub location: String,
+    /// Street address and postal code, only for application forms that ask for them. Kept on this device.
+    pub address: String,
+    pub postal: String,
     pub links: Vec<String>,
     pub headline: String,
     pub summary: String,
     pub years_experience: f32,
     pub skills: Vec<String>,
+    /// Skills under the resume's own headings ("Languages", "AI / ML"), when it groups them.
+    pub skill_groups: Vec<SkillGroup>,
     pub experience: Vec<Experience>,
     pub education: Vec<Education>,
+    pub projects: Vec<Project>,
+    pub publications: Vec<Publication>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SkillGroup {
+    pub name: String,
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Project {
+    pub name: String,
+    /// What it is, as the resume puts it after the name ("On-Device AI Voice Assistant").
+    pub subtitle: String,
+    pub link: String,
+    /// The technology line ("Rust, React, TypeScript, local LLMs").
+    pub tech: String,
+    pub bullets: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Publication {
+    pub title: String,
+    /// Where and when ("IEEE CCWC 2025"), and your part ("First author").
+    pub venue: String,
+    pub note: String,
+    pub link: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -34,7 +70,12 @@ pub struct Education {
     pub school: String,
     pub degree: String,
     pub field: String,
+    /// When you started ("Aug 2023" or "2023"): forms ask for it as "From" or "First year attended".
+    pub start: String,
     pub end: String,
+    pub gpa: String,
+    /// "Relevant coursework" as the resume lists it.
+    pub coursework: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -90,11 +131,13 @@ pub struct UiSettings {
     pub appearance_chosen: bool,
     /// Sidebar shows icons only.
     pub sidebar_collapsed: bool,
+    /// The floating Career Agent button is hidden (it's shown unless the user hides it).
+    pub hide_bubble: bool,
 }
 
 impl Default for UiSettings {
     fn default() -> Self {
-        Self { theme: "system".into(), accent: "orange".into(), density: "comfortable".into(), jobs_view: "card".into(), appearance_chosen: false, sidebar_collapsed: false }
+        Self { theme: "system".into(), accent: "orange".into(), density: "comfortable".into(), jobs_view: "card".into(), appearance_chosen: false, sidebar_collapsed: false, hide_bubble: false }
     }
 }
 

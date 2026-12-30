@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, type Job } from "../lib/api";
 import { useApp } from "../lib/store";
 import { ApplyButton } from "../components/ApplyButton";
 import { ago, list, pay, score, sourceName } from "../lib/format";
 import { openUrl } from "../lib/native";
 import { SearchProgress, SearchSummary } from "../components/Search";
-import { Empty, Icon, Logo, MatchRing, SkeletonRows, Tag } from "../components/ui";
+import { Collapsible, Empty, Icon, Logo, MatchRing, SkeletonRows, Tag } from "../components/ui";
 import { visaOf, type Visa } from "../lib/visa";
 
 const TABS = [["new", "Matches"], ["saved", "Saved"], ["applied", "Applied"], ["hidden", "Hidden"]] as const;
@@ -80,10 +80,25 @@ export default function JobsView() {
   const setRail = (v: boolean) => { setRailRaw(v); try { localStorage.setItem("jobs.rail", v ? "1" : "0"); } catch { /* storage unavailable */ } };
   const [coQ, setCoQ] = useState("");
   const [coAll, setCoAll] = useState(false);
-  const [wide, setWide] = useState(() => window.innerWidth >= 1440);
-  useEffect(() => { const on = () => setWide(window.innerWidth >= 1440); window.addEventListener("resize", on); return () => window.removeEventListener("resize", on); }, []);
+  // Layout follows the width Jobs actually gets (sidebar and window size included). Where results would get too narrow,
+  // filters and job details open as drawers over the results instead of squeezing them.
+  const root = useRef<HTMLDivElement>(null);
+  const [cw, setCw] = useState(1200);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setCw(Math.round(e.contentRect.width)));
+    ro.observe(el);
+    setCw(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const [railSheet, setRailSheet] = useState(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   // On smaller windows the details panel takes the filter panel's room; the Filters button brings it back.
-  const showRail = rail && (wide || !sel);
+  const detailOverlay = cw < 980;
+  const railOverlay = cw < 980 || (!!sel && cw < 1260);
+  const showRail = railOverlay ? railSheet : rail;
   const view = settings?.ui.jobsView ?? "card";
   useEffect(() => { void api.getProfile().then((p) => setSkills(p?.skills ?? [])); }, []);
 
@@ -118,6 +133,18 @@ export default function JobsView() {
   const count = (key: keyof Filters, test: (j: Job) => boolean) => (jobs ?? []).filter((j) => pass(j, key) && test(j)).length;
   const companies = useMemo(() => [...new Set((jobs ?? []).map((j) => j.company))].sort(), [jobs]);
   const current = useMemo(() => jobs?.find((j) => j.id === sel) ?? null, [jobs, sel]);
+  // Another job's details start at the top; closing them gives focus back to the job that opened them, and the
+  // results keep their scroll position (they are never unmounted).
+  useLayoutEffect(() => { if (drawerRef.current) drawerRef.current.scrollTop = 0; }, [current?.id]);
+  const prevSel = useRef<string | null>(null);
+  useEffect(() => {
+    if (sel && !prevSel.current) opener.current = document.activeElement as HTMLElement | null;
+    if (!sel && prevSel.current) {
+      const back = opener.current?.isConnected ? opener.current : document.getElementById(`job-${prevSel.current}`);
+      back?.focus({ preventScroll: true });
+    }
+    prevSel.current = sel;
+  }, [sel]);
   const active = (f.visa?.length ?? 0) + f.work.length + (f.minPay ? 1 : 0) + f.levels.length + (f.posted !== "any" ? 1 : 0) + f.companies.length + f.sources.length + (f.minMatch ? 1 : 0);
 
   const setState = useCallback(async (j: Job, state: string, msg: string) => {
@@ -135,7 +162,7 @@ export default function JobsView() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || e.metaKey || e.ctrlKey) return;
-      if (e.key === "Escape") { setSel(null); return; }
+      if (e.key === "Escape") { if (railSheet) setRailSheet(false); else setSel(null); return; }
       if (!filtered.length) return;
       const i = filtered.findIndex((j) => j.id === sel);
       const move = (n: Job) => { setSel(n.id); document.getElementById(`job-${n.id}`)?.scrollIntoView({ block: "nearest" }); };
@@ -147,7 +174,7 @@ export default function JobsView() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [filtered, sel, current, tab, setState, openBrowser]);
+  }, [filtered, sel, current, tab, setState, openBrowser, railSheet]);
 
   const toggle = <K extends "work" | "levels" | "companies" | "sources" | "visa">(k: K, v: Filters[K][number]) =>
     setF((x) => ({ ...x, [k]: (x[k] as string[]).includes(v as string) ? (x[k] as string[]).filter((y) => y !== v) : [...(x[k] as string[]), v] }));
@@ -165,9 +192,10 @@ export default function JobsView() {
   }, [filtered, sort, q, tab, shown]);
 
   return (
-    <div className="row" style={{ height: "100%", alignItems: "stretch", gap: 0 }}>
-      {showRail && <aside className="rail pane" aria-label="Filters">
-        <div className="row" style={{ gap: 8 }}><span style={{ fontWeight: 650 }} className="grow">Filters</span>{active > 0 && <button className="link small" onClick={() => setF(EMPTY)}>Reset ({active})</button>}<button className="btn btn-sm btn-icon btn-quiet" aria-label="Hide filters" title="Hide filters" onClick={() => setRail(false)}><Icon name="x" size={14} /></button></div>
+    <div className="row jobs-root" ref={root} style={{ height: "100%", alignItems: "stretch", gap: 0, position: "relative" }}>
+      {showRail && railOverlay && <div className="drawer-scrim" onMouseDown={() => setRailSheet(false)} />}
+      {showRail && <aside className={`rail pane ${railOverlay ? "overlay" : ""}`} aria-label="Filters">
+        <div className="row" style={{ gap: 8 }}><span style={{ fontWeight: 650 }} className="grow">Filters</span>{active > 0 && <button className="link small" onClick={() => setF(EMPTY)}>Reset ({active})</button>}<button className="btn btn-sm btn-icon btn-quiet" aria-label="Hide filters" title="Hide filters" onClick={() => (railOverlay ? setRailSheet(false) : setRail(false))}><Icon name="x" size={14} /></button></div>
         <div>
           <h3>Quick views</h3>
           {[["best", "Best matches", (j: Job) => score(j) >= 80], ["remote", "Remote only", isRemote], ["pay", "$180k and up", (j: Job) => payTop(j) >= 180000], ["today", "Posted today", (j: Job) => within(j, "24h")]].map(([k, l, t]) => (
@@ -210,8 +238,7 @@ export default function JobsView() {
           ))}
           <button className="ropt" aria-pressed={f.visa?.includes("hideNo")} onClick={() => toggle("visa", "hideNo")}><span className={`box ${f.visa?.includes("hideNo") ? "on" : ""}`}>{f.visa?.includes("hideNo") && <Icon name="check" size={11} stroke={3} />}</span>Hide "no sponsorship"<span className="n">{count("visa", (j) => { const v = visaFor(j); return v.noSponsor || v.citizensOnly; })}</span></button>
         </div>
-        <div>
-          <h3>Company</h3>
+        <Collapsible id="jobs.f.company" className="rail-fold" defaultOpen={false} title={<h3>Company</h3>} summary={f.companies.length ? `${f.companies.length} chosen` : `${companies.length}`}>
           {companies.length > 8 && <div className="row" style={{ position: "relative", marginBottom: 6 }}>
             <span style={{ position: "absolute", left: 9, color: "var(--muted)", display: "flex" }}><Icon name="search" size={13} /></span>
             <input className="input" style={{ height: 30, paddingLeft: 28, fontSize: 13 }} placeholder={`Search ${companies.length} companies`} aria-label="Search companies" value={coQ} onChange={(e) => setCoQ(e.target.value)} />
@@ -231,13 +258,12 @@ export default function JobsView() {
               {!ql && coAll && list.length > 8 && <button className="link small" style={{ padding: "4px 8px" }} onClick={() => setCoAll(false)}>Show fewer</button>}
             </>;
           })()}
-        </div>
-        <div>
-          <h3>Source</h3>
+        </Collapsible>
+        <Collapsible id="jobs.f.source" className="rail-fold" defaultOpen={false} title={<h3>Source</h3>} summary={f.sources.length ? `${f.sources.length} chosen` : "Any"}>
           {Object.entries(sourceName).map(([k, l]) => (
             <button key={k} className="ropt" aria-pressed={f.sources.includes(k)} onClick={() => toggle("sources", k)}><span className={`box ${f.sources.includes(k) ? "on" : ""}`}>{f.sources.includes(k) && <Icon name="check" size={11} stroke={3} />}</span>{l}<span className="n">{count("sources", (j) => j.source === k)}</span></button>
           ))}
-        </div>
+        </Collapsible>
       </aside>}
 
       <div className="stack grow" style={{ minWidth: 0 }}>
@@ -258,7 +284,7 @@ export default function JobsView() {
           </div>
           {tab === "new" && <SearchSummary onEdit={() => useApp.setState({ searchOpen: true })} />}
           <div className="row wrap" style={{ gap: 8 }}>
-            <button className="fbtn" aria-pressed={showRail} aria-expanded={showRail} title={showRail ? "Hide filters" : "Show filters"} onClick={() => { if (showRail) setRail(false); else { setRail(true); if (!wide) setSel(null); } }}><Icon name="filter" size={14} />Filters{active > 0 && <span className="n">{active}</span>}</button>
+            <button className="fbtn" aria-pressed={showRail} aria-expanded={showRail} title={showRail ? "Hide filters" : "Show filters"} onClick={() => { if (railOverlay) setRailSheet(!railSheet); else setRail(!rail); }}><Icon name="filter" size={14} />Filters{active > 0 && <span className="n">{active}</span>}</button>
             <div className="row" style={{ position: "relative", width: 300, maxWidth: "100%" }}>
               <span style={{ position: "absolute", left: 10, color: "var(--muted)", display: "flex" }}><Icon name="search" size={14} /></span>
               <input id="job-search" className="input" style={{ paddingLeft: 30, height: 34 }} placeholder="Search title, company or skill" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (setQ(""), (e.target as HTMLInputElement).blur())} />
@@ -308,7 +334,8 @@ export default function JobsView() {
           )}
         </div>
       </div>
-      {current && <aside className="drawer pane" aria-label="Job details"><JobDetail key={current.id} job={current} tab={tab} why={whyFits(current, skills)} onClose={() => setSel(null)} onState={setState} onUpdated={(j) => setJobs((js) => js?.map((x) => (x.id === j.id ? j : x)) ?? null)} /></aside>}
+      {current && detailOverlay && <div className="drawer-scrim" onMouseDown={() => setSel(null)} />}
+      {current && <aside ref={drawerRef} className={`drawer pane ${detailOverlay ? "overlay" : ""}`} aria-label="Job details"><JobDetail key={current.id} job={current} tab={tab} why={whyFits(current, skills)} onClose={() => setSel(null)} onState={setState} onUpdated={(j) => setJobs((js) => js?.map((x) => (x.id === j.id ? j : x)) ?? null)} /></aside>}
     </div>
   );
 }
@@ -338,7 +365,7 @@ function SaveBtn({ j, tab, onState }: { j: Job; tab: string; onState: (j: Job, s
 function JobCard({ j, why, selected, tab, onOpen, onState }: { j: Job; why: string; selected: boolean; tab: string; onOpen: () => void; onState: (j: Job, s: string, m: string) => void }) {
   const isNew = ageMs(j) < 2 * 864e5 && tab === "new";
   return (
-    <article id={`job-${j.id}`} className="jcard" aria-selected={selected} onClick={onOpen} style={{ cursor: "pointer" }}>
+    <article id={`job-${j.id}`} className="jcard" aria-selected={selected} onClick={onOpen} tabIndex={0} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopPropagation(); onOpen(); } }} style={{ cursor: "pointer" }}>
       <div className="row" style={{ alignItems: "flex-start", gap: 12 }}>
         <Logo name={j.company} size={42} />
         <div className="grow">

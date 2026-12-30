@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Application</title><style>[aria-pressed=true]{background:#333;color:#fff}.h{position:absolute;opacity:0;width:0;height:0}</style></head><body>
+<!-- Shaped like an Ashby application (jobs.ashbyhq.com): Yes/No buttons that are also submit buttons, with a hidden
+     checkbox holding the answer and the question's label pointing at that checkbox. Test data only. -->
+<form id="f">
+<div class="ashby-application-form-field-entry"><label class="_required_x ashby-application-form-question-title" for="name">Name</label><input id="name" name="name"></div>
+<div class="ashby-application-form-field-entry"><label class="_heading _required_f7 ashby-application-form-question-title" for="q-reloc">This is an on-site role based in San Francisco. If you're not already local, would you be willing to relocate?</label>
+ <div class="_container ashby-application-form-input-yesno"><button data-option="yes" aria-pressed="false">Yes</button><button data-option="no" aria-pressed="false">No</button><input type="checkbox" class="h" tabindex="-1" name="q-reloc"></div></div>
+<div class="ashby-application-form-field-entry"><label class="_heading _required_f7 ashby-application-form-question-title" for="q-visa">Will you now or in the future require sponsorship for employment visa status in the US?</label>
+ <div class="_container ashby-application-form-input-yesno"><button data-option="yes" aria-pressed="false">Yes</button><button data-option="no" aria-pressed="false">No</button><input type="checkbox" class="h" tabindex="-1" name="q-visa"></div></div>
+<button type="submit" id="go">Submit Application</button>
+</form>
+<script>
+window.__submitted = 0;
+document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); window.__submitted++; });
+for (const holder of document.querySelectorAll('.ashby-application-form-input-yesno')) {
+  for (const b of holder.querySelectorAll('button')) {
+    b.__reactProps$t = { onClick: (e) => { e.preventDefault(); holder.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); holder.querySelector('input').checked = b.dataset.option === 'yes'; } };
+  }
+}
+</script></body></html>

@@ -436,14 +436,14 @@ fn base() -> String {
 fn fill_data() -> serde_json::Value {
     use base64::Engine as _;
     serde_json::json!({
-        "first": "Rahul", "last": "Tester", "full": "Rahul Tester", "email": "rahul.tester@example.test", "phone": "562 555 0100",
+        "first": "Alex", "last": "Tester", "full": "Alex Tester", "email": "alex.tester@example.test", "phone": "562 555 0100",
         "location": "Long Beach, CA", "linkedin": "https://www.linkedin.com/in/example-tester", "github": "", "website": "", "company": "",
         "title": "Software Engineer", "school": "California State University, Long Beach", "degree": "Master of Science", "field": "Computer Science", "grad": "Dec 2026",
         "answers": [
             {"key": "work_auth_us", "question": "Are you authorized to work in the US?", "value": "Yes"},
             {"key": "sponsorship", "question": "Will you require sponsorship?", "value": "Yes"}
         ],
-        "file": {"name": "Rahul_Tester_Resume.pdf", "mime": "application/pdf", "b64": base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.4 synthetic test resume")}
+        "file": {"name": "Alex_Tester_Resume.pdf", "mime": "application/pdf", "b64": base64::engine::general_purpose::STANDARD.encode(b"%PDF-1.4 synthetic test resume")}
     })
 }
 
@@ -560,7 +560,7 @@ async fn e2e() {
     assert!(r.attention.contains("country code"), "the portal's own message is shown: {}", r.attention);
     shot("2-rejected");
     user(&pw, "user_fill", "#f_phone", Some("+1 562 555 0100")).await;
-    user(&pw, "user_fill", "#f_first_name", Some("Rahul K")).await;
+    user(&pw, "user_fill", "#f_first_name", Some("Alex K")).await;
     let r = mk(&db, &pw, &stop, false).drive(r).await.unwrap();
     assert_eq!(r.status, "needs_input", "{}", r.attention);
     assert_eq!(r.step_title, "Application Questions");
@@ -575,10 +575,10 @@ async fn e2e() {
     assert_eq!(a["duplicates"], 0);
     assert_eq!(a["submits"], 0);
     let d = &s["drafts"]["acme/ACME-101"]["values"];
-    assert_eq!(d["first_name"], "Rahul K", "the user's edit survived");
+    assert_eq!(d["first_name"], "Alex K", "the user's edit survived");
     assert_eq!(d["phone"], "+1 562 555 0100");
     assert_eq!(d["work_auth"], "Yes");
-    assert_eq!(d["resume"]["file"], "Rahul_Tester_Resume.pdf");
+    assert_eq!(d["resume"]["file"], "Alex_Tester_Resume.pdf");
     assert_eq!(continues_logged(&db, &id).await, 4, "every Continue click is accounted for");
 
     // 3. Stop while a slow Continue is in flight; the next page arrives later and must not be filled.
@@ -727,4 +727,30 @@ async fn e2e() {
     println!("FINAL {}", serde_json::to_string_pretty(&s["stats"]).unwrap());
     assert_eq!((dup, sub, applied, events), (0, 0, 0, 0));
     let _ = pw.call(serde_json::json!({"op": "close"}));
+}
+
+
+#[test]
+fn follows_apply_to_the_employers_job_system() {
+    let b = binding_for("Red Hawk Technologies", "https://www.redhawk-tech.com/careers/ai-engineer");
+    let obs = |url: &str, employer: Option<&str>| Obs { url: url.into(), kind: "form".into(), employer: employer.map(Into::into), ..Default::default() };
+    // The job system's page names the employer in its address.
+    assert!(same_application(&b, "", &obs("https://redhawktechnologies.applytojob.com/apply/uZB7hQfY5F/AI-Engineer", None)));
+    // Another of the employer's own sites.
+    assert!(same_application(&b, "", &obs("https://jobs.redhawk-tech.com/apply/1", None)));
+    // A job system page that says on the page whose it is.
+    assert!(same_application(&b, "", &obs("https://wd5.myworkdaysite.com/recruiting/x/External/job/1", Some("Red Hawk Technologies"))));
+    // Someone else's application on the same job system, or an unrelated site: not followed.
+    assert!(!same_application(&b, "", &obs("https://acme.applytojob.com/apply/1/Engineer", None)));
+    assert!(!same_application(&b, "", &obs("https://example.com/form", None)));
+    assert!(!same_application(&b, "", &obs("https://acme.wd1.myworkdayjobs.com/External/job/1", Some("Workday"))));
+}
+
+#[test]
+fn a_job_systems_own_name_is_not_an_employer() {
+    let b = binding_for("Intel", "https://intel.wd1.myworkdayjobs.com/External/job/Santa-Clara/SWE_JR1");
+    let o = Obs { url: "https://intel.wd1.myworkdayjobs.com/External/job/Santa-Clara/SWE_JR1/apply".into(), kind: "form".into(), employer: Some("Workday".into()), ..Default::default() };
+    assert_eq!(check(&b, &o), Verdict::Ok);
+    assert_eq!(site_of("https://careers.acme.co.uk/x"), "acme.co.uk");
+    assert_eq!(site_of("https://jobs.acme.com"), "acme.com");
 }

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
-import { api, type AppEvent, type ApplyDraft, type Application, type EmailView, type GmailStatus, type HeldEmail } from "../lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { api, gmailOn, type AppEvent, type ApplyDraft, type Application, type EmailView, type GmailStatus, type HeldEmail } from "../lib/api";
 import { useApp } from "../lib/store";
 import { ago } from "../lib/format";
 import { openUrl } from "../lib/native";
-import { Icon, Logo, type IconName } from "../components/ui";
+import { Collapsible, Icon, Logo, type IconName } from "../components/ui";
 import { Sheet } from "../components/Sheet";
 
 type Stage = { key: string; label: string; tone: string; icon: IconName };
@@ -31,6 +31,7 @@ export default function ApplicationsView() {
   const [review, setReview] = useState(false);
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState("");
+  const [needsAll, setNeedsAll] = useState(false);
   const [drafts, setDrafts] = useState<ApplyDraft[]>([]);
   const [accounts, setAccounts] = useState<string[]>([]);
   useEffect(() => { void api.googleAccounts().then((a) => setAccounts(a.map((x) => x.email))).catch(() => setAccounts([])); }, [gmailSheet]);
@@ -94,7 +95,7 @@ export default function ApplicationsView() {
       </div>
 
       {rows && all.length > 0 && (
-        <section className="tk-stats">
+        <section className="tk-stats" aria-label="Summary">
           <Stat label="Active" value={active} />
           <Stat label="Reply rate" value={all.length ? `${Math.round((replied / all.length) * 100)}%` : "—"} note={`${replied} of ${all.length} heard back`} />
           <Stat label="Interviews" value={all.filter((a) => a.status === "interviewing").length} />
@@ -106,10 +107,11 @@ export default function ApplicationsView() {
       )}
 
       {needs.length > 0 && (
-        <section className="tk-needs">
-          <div className="section-title"><h2>Needs you</h2><span className="small sub">{needs.length} {needs.length === 1 ? "thing" : "things"}</span></div>
+        <Collapsible id="apps.needs" className="tk-needs" title={<>Needs you <span className="count-pill">{needs.length}</span></>}
+          summary={needs.map((n) => n.title).join(" · ")}
+          actions={needs.length > 2 && <button className="link small" aria-expanded={needsAll} onClick={() => setNeedsAll(!needsAll)}>{needsAll ? "Show fewer" : `Show all ${needs.length}`}</button>}>
           <div className="tk-needs-row">
-            {needs.map((n) => (
+            {(needsAll ? needs : needs.slice(0, 2)).map((n) => (
               <button key={n.key} className={`tk-need t-${n.tone}`} onClick={n.act}>
                 <span className="tk-need-icon"><Icon name={n.icon} size={14} /></span>
                 <span className="grow stack" style={{ gap: 1, minWidth: 0, textAlign: "left" }}><b className="ellipsis">{n.title}</b><span className="small sub ellipsis">{n.note}</span></span>
@@ -117,7 +119,7 @@ export default function ApplicationsView() {
               </button>
             ))}
           </div>
-        </section>
+        </Collapsible>
       )}
 
       {rows && all.length === 0 ? (
@@ -126,15 +128,15 @@ export default function ApplicationsView() {
           <h2>Track every application in one place</h2>
           <p className="sub">Applications you send from Career Agent land here. Connect Gmail and confirmations, assessments, interview invites and rejections move each one along by themselves, read on this computer.</p>
           <div className="row" style={{ gap: 8, justifyContent: "center" }}>
-            {!gm?.connected && <button className="btn btn-primary" onClick={() => setGmailSheet(true)}><Icon name="mail" size={14} />Connect Gmail</button>}
+            {!gmailOn(gm) && <button className="btn btn-primary" onClick={() => setGmailSheet(true)}><Icon name="mail" size={14} />Connect Gmail</button>}
             <button className="btn" onClick={() => go("jobs")}>Find jobs</button>
             <button className="btn btn-quiet" onClick={() => setAdding(true)}>Add one by hand</button>
           </div>
         </section>
       ) : (
-        <>
-          <div className="row" style={{ gap: 8, margin: "6px 0 12px" }}>
-            <div className="row" style={{ position: "relative", width: 260 }}>
+        <div className="tk-work">
+          <div className="row tk-toolbar">
+            <div className="row" style={{ position: "relative", width: 260, maxWidth: "100%", flexShrink: 1 }}>
               <span style={{ position: "absolute", left: 10, color: "var(--muted)", display: "flex" }}><Icon name="search" size={14} /></span>
               <input className="input" style={{ paddingLeft: 30, height: 34 }} placeholder="Find a company or role" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find an application" />
             </div>
@@ -152,10 +154,10 @@ export default function ApplicationsView() {
               {list.length === 0 && <p className="sub" style={{ padding: 20 }}>Nothing matches “{q}”.</p>}
             </section>
           )}
-        </>
+        </div>
       )}
 
-      {selected && <Detail a={selected} onClose={() => setSel(null)} onStatus={(s) => void setStatus(selected, s)} onChanged={load} />}
+      {selected && <Detail key={selected.id} a={selected} onClose={() => setSel(null)} onStatus={(s) => void setStatus(selected, s)} onChanged={load} />}
       {gmailSheet && <GmailSheet gm={gm} onClose={() => { setGmailSheet(false); void load(); }} onSynced={load} />}
       {review && <ReviewSheet unclear={gm?.unclear ?? "ask"} onClose={() => { setReview(false); void load(); }} />}
       {adding && <AddSheet onClose={(added) => { setAdding(false); if (added) useApp.getState().bumpApps(); }} />}
@@ -169,11 +171,12 @@ function Stat({ label, value, note }: { label: string; value: number | string; n
 
 function GmailChip({ gm, accounts, syncing, onSync, onSetup }: { gm: GmailStatus | null; accounts: string[]; syncing: boolean; onSync: () => void; onSetup: () => void }) {
   if (!gm) return null;
-  if (gm.connected) return (
+  if (gm.state === "reconnect") return <button className="btn gmail-chip off" onClick={onSetup}><span className="gmail-dot half" />Reconnect Gmail</button>;
+  if (gm.state === "on") return (
     <div className="gmail-chip">
       <span className="gmail-dot" />
       <button className="link ellipsis" style={{ maxWidth: 220 }} onClick={onSetup} title="Accounts and email reading">{gm.email || "Gmail"}</button>
-      <span className="small sub">{gm.lastSync ? `checked ${ago(gm.lastSync)}` : "not checked yet"}</span>
+      <span className="small sub">{gm.lastError ? "last sync failed: open Gmail" : gm.lastSync ? `checked ${ago(gm.lastSync)}` : "not checked yet"}</span>
       <button className="btn btn-sm" disabled={syncing} onClick={onSync}>{syncing ? <span className="spinner" /> : <Icon name="refresh" size={13} />}{syncing ? "Checking…" : "Check email"}</button>
     </div>
   );
@@ -197,8 +200,24 @@ function Board({ stages, by, onOpen, onMove, selected }: { stages: Stage[]; by: 
     if (drag) onMove(drag, s.key === "closed" ? "rejected" : s.key);
     setDrag(null);
   };
+  const ref = useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = useState({ l: false, r: false });
+  const measure = useCallback(() => { const el = ref.current; if (el) setEdge({ l: el.scrollLeft > 2, r: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 }); }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure]);
+  // One column per press, so every stage can be reached by button or keyboard when the board is wider than the screen.
+  const step = (dir: number) => { const el = ref.current; if (!el) return; const col = el.querySelector<HTMLElement>(".tk-col"); el.scrollBy({ left: dir * ((col?.offsetWidth ?? 240) + 10), behavior: "smooth" }); };
   return (
-    <div className="tk-board">
+    <div className="tk-board-wrap">
+      {edge.l && <button className="tk-nav l" aria-label="Show earlier stages" onClick={() => step(-1)}><Icon name="back" size={16} /></button>}
+      {edge.r && <button className="tk-nav r" aria-label="Show later stages" onClick={() => step(1)}><Icon name="forward" size={16} /></button>}
+    <div className="tk-board" ref={ref} onScroll={measure} tabIndex={-1} aria-label="Application stages">
       {stages.map((s) => {
         const items = by(s.key);
         return (
@@ -206,7 +225,7 @@ function Board({ stages, by, onOpen, onMove, selected }: { stages: Stage[]; by: 
             <header className="tk-col-head"><span className="tk-col-dot" />{s.label}<span className="tk-col-n">{items.length}</span></header>
             <div className="tk-col-body">
               {items.map((a) => (
-                <article key={a.id} className={`tk-card ${selected === a.id ? "sel" : ""}`} draggable onDragStart={() => setDrag(a)} onDragEnd={() => { setDrag(null); setOver(null); }} onClick={() => onOpen(a.id)} tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onOpen(a.id)}>
+                <article key={a.id} className={`tk-card ${selected === a.id ? "sel" : ""}`} draggable onDragStart={() => setDrag(a)} onDragEnd={() => { setDrag(null); setOver(null); }} onClick={() => onOpen(a.id)} tabIndex={0} onFocus={(e) => e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpen(a.id); } }}>
                   <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
                     <Logo name={a.company} />
                     <div className="grow" style={{ minWidth: 0 }}>
@@ -225,6 +244,7 @@ function Board({ stages, by, onOpen, onMove, selected }: { stages: Stage[]; by: 
           </section>
         );
       })}
+    </div>
     </div>
   );
 }
@@ -257,10 +277,17 @@ function Detail({ a, onClose, onStatus, onChanged }: { a: Application; onClose: 
   const [email, setEmail] = useState<EmailView | null>(null);
   useEffect(() => { setNote(a.notes); void api.appEvents(a.id).then(setEvents).catch(fail); }, [a.id, a.status, a.notes, fail]);
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && !email && onClose(); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose, email]);
+  // The card or row that opened the details gets focus back when they close.
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    box.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    return () => { if (opener?.isConnected && !opener.closest(".tk-drawer")) opener.focus({ preventScroll: true }); };
+  }, []);
   const saveNote = async () => { if (note !== a.notes) { try { await api.appNote(a.id, note); onChanged(); } catch (e) { fail(e); } } };
   const sourceLabel = (s: string) => (s === "email" ? "From Gmail" : s === "ai" ? "Read by AI" : s === "user" ? "You" : "Career Agent");
   return (
-    <aside className="tk-drawer" aria-label={`${a.company} application`}>
+    <aside ref={box} className="tk-drawer" aria-label={`${a.company} application`}>
       <header className="tk-drawer-head">
         <Logo name={a.company} />
         <div className="grow" style={{ minWidth: 0 }}>
@@ -336,12 +363,14 @@ function ReviewSheet({ unclear, onClose }: { unclear: string; onClose: () => voi
   const [items, setItems] = useState<HeldEmail[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [company, setCompany] = useState<Record<string, string>>({});
+  const [pickApp, setPickApp] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<EmailView | null>(null);
   const load = () => api.emailsHeld().then(setItems).catch(fail);
   useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const decide = async (h: HeldEmail, kind: string) => {
     setBusy(h.id);
-    try { await api.emailDecide(h.id, kind, company[h.id] || h.company || undefined); await load(); } catch (e) { fail(e); } finally { setBusy(null); }
+    if (kind !== "not_job" && h.choices.length > 1 && !pickApp[h.id]) { fail(new Error("Choose which application this email is about.")); setBusy(null); return; }
+    try { await api.emailDecide(h.id, kind, company[h.id] || h.company || undefined, pickApp[h.id] || undefined); await load(); } catch (e) { fail(e); } finally { setBusy(null); }
   };
   const ask = async (ids: string[]) => {
     setBusy(ids.length > 1 ? "all" : ids[0]);
@@ -366,6 +395,13 @@ function ReviewSheet({ unclear, onClose }: { unclear: string; onClose: () => voi
             <div className="small sub">{h.fromName || h.fromAddr} · {h.fromAddr}</div>
             <p className="review-snippet">{h.snippet}</p>
             {h.aiNote && <div className="small" style={{ color: "var(--accent-text)" }}><Icon name="spark" size={12} /> {h.aiNote}</div>}
+            {h.holdReason && <div className="small" style={{ color: "var(--warn-text, var(--accent-text))" }}><Icon name="alert" size={12} /> {h.holdReason}</div>}
+            {h.choices.length > 1 && (
+              <select className="input" style={{ height: 30, fontSize: 13, maxWidth: 420 }} value={pickApp[h.id] ?? ""} onChange={(e) => setPickApp({ ...pickApp, [h.id]: e.target.value })} aria-label="Which application">
+                <option value="">Which application is this about?</option>
+                {h.choices.map((c) => <option key={c.id} value={c.id}>{c.title} · {c.status}</option>)}
+              </select>
+            )}
             <div className="row wrap" style={{ gap: 6, alignItems: "center" }}>
               <input className="input" style={{ width: 170, height: 30, fontSize: 13 }} placeholder="Company" value={company[h.id] ?? h.company ?? ""} onChange={(e) => setCompany({ ...company, [h.id]: e.target.value })} aria-label="Company" />
               {CHOICES.map(([k, l]) => <button key={k} className="chip-btn" disabled={busy === h.id} onClick={() => void decide(h, k)}>{l}</button>)}
@@ -389,27 +425,41 @@ const GOOGLE_ADD = "https://accounts.google.com/AddSession?continue=" + encodeUR
 const GOOGLE_SIGN_OUT = "https://accounts.google.com/Logout";
 
 function GmailSheet({ gm, onClose, onSynced }: { gm: GmailStatus | null; onClose: () => void; onSynced: () => void }) {
-  const { fail, toast, settings, update, gmailBusy, connectGmail, openBrowser } = useApp();
-  const [id, setId] = useState(settings?.gmail?.clientId ?? "");
-  const [secret, setSecret] = useState("");
+  const { fail, toast, update, gmailBusy, connectGmail, openBrowser } = useApp();
   const [busy, setBusy] = useState<string | null>(null);
   const [st, setSt] = useState(gm);
-  const [where, setWhere] = useState<"app" | "system">("app");
   const [accounts, setAccounts] = useState<string[] | null>(null);
-  const refresh = () => api.gmailStatus().then(setSt);
-  const checkGoogle = () => api.googleAccounts().then((a) => setAccounts(a.map((x) => x.email))).catch(() => setAccounts([]));
+  const [hint, setHint] = useState<string>("");
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const refresh = () => api.gmailStatus().then(setSt);
+  const checkGoogle = () => api.googleAccounts().then((a) => { const list = a.map((x) => x.email).filter(Boolean); setAccounts(list); setHint((h) => h || list[0] || ""); }).catch(() => setAccounts([]));
   const goGoogle = (url: string) => { onClose(); openBrowser(null, false, url); };
-  const switchAccount = async () => { setConfirmRevoke(false); try { await api.gmailDisconnect(); await refresh(); await connectGmail(true); } catch (e) { fail(e); } };
   useEffect(() => { void checkGoogle(); }, []);
   useEffect(() => { if (!gmailBusy) { void refresh(); onSynced(); } }, [gmailBusy]); // eslint-disable-line react-hooks/exhaustive-deps
-  const saveClient = async () => { setBusy("client"); try { await api.gmailSetClient(id, secret); setSecret(""); await refresh(); toast("Google client saved"); } catch (e) { fail(e); } finally { setBusy(null); } };
+  const connect = (h?: string) => void connectGmail(h || undefined);
+  const cancel = () => void api.gmailCancel().catch(() => {});
+  const switchAccount = async () => { setConfirmRevoke(false); try { await api.gmailDisconnect(); await refresh(); connect(""); } catch (e) { fail(e); } };
   const disconnect = async () => { setConfirmRevoke(false); try { await api.gmailDisconnect(); await refresh(); toast("Email reading turned off and access revoked at Google"); useApp.getState().bumpApps(); } catch (e) { fail(e); } };
+  const sync = () => { setBusy("sync"); void api.gmailSync().then(() => { onSynced(); useApp.getState().bumpApps(); }).catch(fail).finally(() => { setBusy(null); void refresh(); }); };
+  const pickClientFile = () => {
+    const input = document.createElement("input");
+    input.type = "file"; input.accept = "application/json,.json";
+    input.onchange = async () => {
+      const f = input.files?.[0];
+      if (!f) return;
+      setBusy("client");
+      try { await api.gmailSetClient(await f.text()); await refresh(); toast("Using your own Google client"); } catch (e) { fail(e); } finally { setBusy(null); }
+    };
+    input.click();
+  };
+  const useBuiltIn = async () => { setBusy("client"); try { await api.gmailClearClient(); await refresh(); toast("Using Career Agent's Google client"); } catch (e) { fail(e); } finally { setBusy(null); } };
   const signInGoogle = () => goGoogle(GOOGLE_SIGN_IN);
   const unclear = st?.unclear ?? "ask";
   const anyBusy = !!busy || !!gmailBusy;
+  const waiting = gmailBusy === "connect";
+  const state = st?.state ?? "off";
+  const reading = gmailOn(st) ? (st?.email || "").toLowerCase() : "";
 
-  const reading = st?.connected ? (st.email || "").toLowerCase() : "";
   const googleRow = (
     <section className="acct-card">
       <div className="acct-head"><b>Google accounts in Career Agent's browser</b><span className="small sub">For “Sign in with Google” on career sites</span></div>
@@ -427,81 +477,118 @@ function GmailSheet({ gm, onClose, onSynced }: { gm: GmailStatus | null; onClose
     </section>
   );
 
-  return (
-    <Sheet title="Gmail" onCancel={onClose} cancelLabel="Done" width={620}>
-      <div className="gmail-hero">
-        <span className="composer-orb"><Icon name="mail" size={18} /></span>
-        <div>
-          <b>Let your inbox update your applications</b>
-          <p className="small sub">Career Agent reads only job emails (confirmations, assessments, interviews, offers and rejections) straight from Google to this computer. It can't send, delete or change anything. Nothing goes to any other server.</p>
+  const promise = (
+    <ul className="gm-promise">
+      <li><Icon name="check" size={14} /><span><b>Only job emails.</b> Application confirmations, assessments, interviews, offers and rejections. Nothing else in your inbox is opened.</span></li>
+      <li><Icon name="check" size={14} /><span><b>Read-only.</b> Career Agent can't send, delete, label or change anything.</span></li>
+      <li><Icon name="check" size={14} /><span><b>Straight to this computer.</b> No Career Agent server. Nothing goes to the AI unless you press Ask AI.</span></li>
+      <li><Icon name="check" size={14} /><span><b>Yours to stop.</b> Turn it off here and access is revoked at Google too.</span></li>
+    </ul>
+  );
+
+  const readingCard = waiting ? (
+    <section className="acct-card gm-wait">
+      <div className="row" style={{ gap: 12, alignItems: "flex-start" }}>
+        <span className="spinner" style={{ marginTop: 3 }} />
+        <div className="grow">
+          <b>Finish in your browser</b>
+          <ol className="gm-steps small">
+            <li>Choose your Gmail account.</li>
+            {st?.unverified && <li>If Google says it hasn't verified Career Agent yet, choose <b>Advanced</b>, then <b>Go to Career Agent</b>.</li>}
+            <li>Leave <b>“View your email messages and settings”</b> ticked and press <b>Continue</b>.</li>
+            <li>Come back here. It finishes by itself.</li>
+          </ol>
         </div>
       </div>
-      {st?.connected ? (
-        <div className="stack" style={{ gap: 14 }}>
-          <section className="acct-card on">
-            <div className="acct-head"><b>Job email reading</b><span className="tag tag-green"><span className="gmail-dot" style={{ marginRight: 6 }} />On</span></div>
-            <div className="row" style={{ gap: 10, padding: "6px 0" }}><span className="acct-avatar">{(st.email || "G")[0].toUpperCase()}</span><div className="grow" style={{ minWidth: 0 }}><div className="ellipsis" style={{ fontWeight: 600 }}>{st.email}</div><div className="small sub">{st.read} job emails read{st.lastSync ? ` · last checked ${ago(st.lastSync)}` : ""} · read-only</div></div></div>
-            {confirmRevoke ? (
-              <div className="banner banner-yellow small stack" style={{ gap: 8, alignItems: "stretch" }}>
-                <span>Turn off email reading and revoke Career Agent's access at Google? Applications and emails already read stay on this computer.</span>
-                <div className="row" style={{ gap: 8 }}><button className="btn btn-sm btn-danger" onClick={() => void disconnect()}>Revoke access</button><button className="btn btn-sm" onClick={() => setConfirmRevoke(false)}>Cancel</button></div>
-              </div>
-            ) : (
-              <div className="row" style={{ gap: 8 }}>
-                <button className="btn btn-sm" disabled={anyBusy} title="Read job emails from a different Gmail account instead" onClick={() => void switchAccount()}><Icon name="refresh" size={13} />Use a different account</button>
-                <span className="grow" />
-                <button className="btn btn-sm btn-quiet" onClick={() => setConfirmRevoke(true)}>Revoke access</button>
-              </div>
-            )}
-          </section>
-          {googleRow}
+      <div className="row" style={{ gap: 8, marginTop: 10 }}><span className="grow" /><button className="btn btn-sm" onClick={cancel}>Cancel</button></div>
+    </section>
+  ) : gmailBusy === "sync" ? (
+    <section className="acct-card on"><div className="row" style={{ gap: 10 }}><span className="spinner" /><b>Connected. Reading your job emails…</b></div></section>
+  ) : state === "on" || state === "reconnect" ? (
+    <section className={`acct-card ${state === "on" ? "on" : ""}`}>
+      <div className="acct-head"><b>Job email reading</b>{state === "on" ? <span className="tag tag-green"><span className="gmail-dot" style={{ marginRight: 6 }} />On</span> : <span className="tag tag-yellow">Needs you</span>}</div>
+      {state === "reconnect" && (
+        <div className="banner banner-yellow small stack" style={{ gap: 8, alignItems: "stretch", margin: "6px 0" }}>
+          <span>Google stopped Career Agent's access. This happens if access was removed in your Google account, your password changed, or Google expired it. Reconnect to keep applications up to date.</span>
+          <div><button className="btn btn-sm btn-primary" disabled={anyBusy} onClick={() => connect(st?.email)}>Reconnect {st?.email}</button></div>
+        </div>
+      )}
+      <div className="row" style={{ gap: 10, padding: "6px 0" }}>
+        <span className="acct-avatar">{(st?.email || "G")[0].toUpperCase()}</span>
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="ellipsis" style={{ fontWeight: 600 }}>{st?.email}</div>
+          <div className="small sub">{st?.lastSync ? `Checked ${ago(st.lastSync)}` : "Not checked yet"}{st?.read ? ` · ${st.read} job emails read` : ""}{st?.state === "on" ? " · checks every 15 minutes" : ""}</div>
+          {st?.lastError && <div className="small" style={{ color: "var(--danger, #c0392b)" }}>Last sync failed{st.lastAttempt ? ` ${ago(st.lastAttempt)}` : ""}: {st.lastError}</div>}
+        </div>
+        {state === "on" && <button className="btn btn-sm btn-primary" disabled={anyBusy} onClick={sync}>{busy === "sync" ? <><span className="spinner" />Checking…</> : <><Icon name="refresh" size={13} />Check now</>}</button>}
+      </div>
+      {confirmRevoke ? (
+        <div className="banner banner-yellow small stack" style={{ gap: 8, alignItems: "stretch" }}>
+          <span>Turn off email reading and revoke Career Agent's access at Google? Applications and emails already read stay on this computer.</span>
+          <div className="row" style={{ gap: 8 }}><button className="btn btn-sm btn-danger" onClick={() => void disconnect()}>Turn off and revoke</button><button className="btn btn-sm" onClick={() => setConfirmRevoke(false)}>Cancel</button></div>
+        </div>
+      ) : (
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn btn-sm" disabled={anyBusy} onClick={() => void switchAccount()}>Use a different account</button>
+          <span className="grow" />
+          <button className="btn btn-sm btn-quiet" onClick={() => setConfirmRevoke(true)}>Turn off</button>
+        </div>
+      )}
+    </section>
+  ) : state === "setup" ? (
+    <section className="acct-card">
+      <div className="acct-head"><b>Job email reading</b><span className="tag">Not available</span></div>
+      <p className="small sub" style={{ margin: "6px 0 0" }}>This build of Career Agent doesn't include a Google client. You can use your own under Advanced below.</p>
+    </section>
+  ) : (
+    <section className="acct-card">
+      <div className="acct-head"><b>Job email reading</b><span className="tag">Off</span></div>
+      {promise}
+      {!!accounts?.length && (
+        <div className="gm-pick">
+          <div className="small sub" style={{ marginBottom: 6 }}>Which inbox?</div>
+          <div className="seg seg-wrap" role="radiogroup" aria-label="Gmail account">
+            {accounts.map((e) => <button key={e} role="radio" aria-checked={hint === e} onClick={() => setHint(e)}>{e}</button>)}
+            <button role="radio" aria-checked={hint === ""} onClick={() => setHint("")}>Another account</button>
+          </div>
+        </div>
+      )}
+      <button className="btn btn-primary btn-lg gm-cta" disabled={anyBusy} onClick={() => connect(hint)}><Icon name="mail" size={15} />Continue with Google</button>
+      <p className="small sub" style={{ margin: "8px 0 0", textAlign: "center" }}>Opens Google in your browser, the way Google requires for desktop apps.{st?.unverified ? " Google may show “Google hasn't verified this app” until Career Agent's review is done." : ""}</p>
+    </section>
+  );
+
+  return (
+    <Sheet title="Gmail" onCancel={onClose} cancelLabel="Done" width={620}>
+      <div className="stack" style={{ gap: 14 }}>
+        {readingCard}
+        {state === "on" && (
           <div>
-            <div className="cfield-label">Emails the app isn't sure about</div>
+            <div className="cfield-label">Emails Career Agent isn't sure about</div>
             <div className="seg" role="radiogroup" aria-label="Unclear emails">
               <button role="radio" aria-checked={unclear !== "never"} onClick={() => void update((s) => ({ ...s, gmail: { ...s.gmail, unclear: "ask" } })).then(refresh)}>Hold them; I can ask the AI</button>
               <button role="radio" aria-checked={unclear === "never"} onClick={() => void update((s) => ({ ...s, gmail: { ...s.gmail, unclear: "never" } })).then(refresh)}>Never send to the AI</button>
             </div>
-            <div className="small sub" style={{ marginTop: 6 }}>Either way, nothing is sent to the AI unless you press Ask AI.</div>
           </div>
-          <button className="btn btn-primary" disabled={anyBusy} onClick={() => { setBusy("sync"); void api.gmailSync().then(() => { onSynced(); useApp.getState().bumpApps(); void refresh(); }).catch(fail).finally(() => setBusy(null)); }}>{busy === "sync" || gmailBusy === "sync" ? <><span className="spinner" />Checking…</> : <><Icon name="refresh" size={14} />Check email now</>}</button>
-        </div>
-      ) : (
-        <>
+        )}
         {googleRow}
-        <div className="acct-head" style={{ marginTop: 18 }}><b>Job email reading</b><span className="tag">Off</span></div>
-        <ol className="gmail-steps">
-          <li className={st?.clientSet ? "done" : ""}>
-            <b>Create your own Google sign-in for this app</b>
-            <span className="small sub">Free, about 10 minutes, once. In Google Cloud: create a project, turn on the Gmail API, set the OAuth consent screen to Testing and add yourself as a test user, then create an OAuth client of type <b>Desktop app</b>.</span>
-            <div className="row" style={{ gap: 8 }}>
-              <button className="btn btn-sm" onClick={() => void openUrl("https://console.cloud.google.com/apis/library/gmail.googleapis.com")}><Icon name="external" size={13} />Gmail API</button>
-              <button className="btn btn-sm" onClick={() => void openUrl("https://console.cloud.google.com/apis/credentials")}><Icon name="external" size={13} />Credentials</button>
-            </div>
-          </li>
-          <li className={st?.clientSet ? "done" : ""}>
-            <b>Paste the client ID and secret</b>
-            {st?.clientSet && !busy ? <span className="small sub">Saved. The secret is in your keychain. <button className="link small" onClick={() => setSt(st && { ...st, clientSet: false })}>Change</button></span> : (
-              <div className="stack" style={{ gap: 8 }}>
-                <input className="input num" style={{ fontSize: 12.5 }} placeholder="1234-abc.apps.googleusercontent.com" value={id} onChange={(e) => setId(e.target.value)} aria-label="Client ID" />
-                <input className="input num" style={{ fontSize: 12.5 }} type="password" placeholder="Client secret" value={secret} onChange={(e) => setSecret(e.target.value)} aria-label="Client secret" />
-                <div><button className="btn btn-sm" disabled={!id || !secret || busy === "client"} onClick={() => void saveClient()}>{busy === "client" ? <span className="spinner" /> : null}Save</button></div>
-              </div>
+        <details className="gm-adv">
+          <summary className="small">Advanced: use your own Google client</summary>
+          <div className="small sub stack" style={{ gap: 8, marginTop: 8 }}>
+            {st?.client === "own" ? (
+              <><span>Using your own Google client.</span><div><button className="btn btn-sm" disabled={anyBusy} onClick={() => void useBuiltIn()}>Use Career Agent's client</button></div></>
+            ) : (
+              <>
+                <span>For developers or organizations that want their own Google project. In Google Cloud, turn on the Gmail API, set the consent screen's publishing status to <b>In production</b>, create an OAuth client of type <b>Desktop app</b>, and download its JSON file.</span>
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn btn-sm" disabled={anyBusy} onClick={pickClientFile}>{busy === "client" ? <span className="spinner" /> : <Icon name="upload" size={13} />}Choose client JSON file</button>
+                  <button className="btn btn-sm btn-quiet" onClick={() => void openUrl("https://console.cloud.google.com/apis/credentials")}><Icon name="external" size={13} />Google Cloud credentials</button>
+                </div>
+              </>
             )}
-          </li>
-          <li>
-            <b>{accounts?.length ? "Choose the account and allow read-only access" : "Sign in to Google and allow read-only access"}</b>
-            <div className="seg seg-wide" role="radiogroup" aria-label="Where to sign in" style={{ display: "flex" }}>
-              <button role="radio" aria-checked={where === "app"} onClick={() => setWhere("app")}><Icon name="lock" size={13} />In Career Agent</button>
-              <button role="radio" aria-checked={where === "system"} onClick={() => setWhere("system")}><Icon name="external" size={13} />In my web browser</button>
-            </div>
-            <span className="small sub">{where === "app"
-              ? "Google's page opens inside Career Agent. You sign in there yourself; Career Agent never sees your password. You also stay signed in to Google in Career Agent's browser, so career sites that offer “Sign in with Google” are one click while you apply. After you allow access, you're brought back here."
-              : "Google's page opens in your usual browser. Approve, then come back here. Career Agent's own browser stays signed out of Google; you can sign in there later from this sheet."}</span>
-            <div><button className="btn btn-primary" disabled={!st?.clientSet || anyBusy} onClick={() => void connectGmail(where === "app")}>{gmailBusy === "connect" ? <><span className="spinner" />Waiting for Google…</> : gmailBusy === "sync" ? <><span className="spinner" />Reading job emails…</> : <><Icon name="mail" size={14} />Connect Gmail</>}</button></div>
-          </li>
-        </ol>
-        </>
-      )}
+          </div>
+        </details>
+      </div>
     </Sheet>
   );
 }

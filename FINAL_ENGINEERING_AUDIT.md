@@ -32,7 +32,7 @@ Confirmed in the current checkout:
 ### CA-P0-001 — Unsafe heuristic application submission
 
 - **Category:** Autofill, data integrity
-- **Evidence:** [src-tauri/src/browser.rs:247](/Users/rahulkavati/github/career-agent-source/src-tauri/src/browser.rs:247)
+- **Evidence:** [src-tauri/src/browser.rs:247](src-tauri/src/browser.rs:247)
 - **Finding:** `autofill_submit` searches visible buttons and submit inputs for broad labels such as `submit`, `apply`, and `send application`, clicks the first match, then marks the application as applied.
 - **Impact:** The wrong button may be clicked, a non-application form may be submitted, or a failed submission may be recorded as successful.
 - **Remediation:** Disable automated submission until there are site-specific targets, explicit page identity checks, post-submit confirmation checks, and separate `attempted`, `confirmed`, and `unknown` states.
@@ -42,7 +42,7 @@ Confirmed in the current checkout:
 ### CA-P0-002 — Sensitive and legal fields can be filled by weak matching
 
 - **Category:** Privacy, legal safety
-- **Evidence:** [src-tauri/src/autofill.js:51](/Users/rahulkavati/github/career-agent-source/src-tauri/src/autofill.js:51), [src-tauri/src/autofill.js:136](/Users/rahulkavati/github/career-agent-source/src-tauri/src/autofill.js:136)
+- **Evidence:** [src-tauri/src/autofill.js:51](src-tauri/src/autofill.js:51), [src-tauri/src/autofill.js:136](src-tauri/src/autofill.js:136)
 - **Finding:** Saved answers are selected by token overlap and radio/checkbox options by loose prefix matching. There is no protected handling for work authorization, sponsorship, demographic data, legal declarations, salary, veteran status, or disability questions.
 - **Impact:** Incorrect legally meaningful information may be entered under the user's identity.
 - **Remediation:** Classify sensitive fields, never autofill them by default, require per-field confirmation, and keep an audit trail.
@@ -54,7 +54,7 @@ Confirmed in the current checkout:
 ### CA-P1-001 — Required browser-extension architecture is absent
 
 - **Category:** Product completeness
-- **Evidence:** [src-tauri/src/browser.rs:1](/Users/rahulkavati/github/career-agent-source/src-tauri/src/browser.rs:1)
+- **Evidence:** [src-tauri/src/browser.rs:1](src-tauri/src/browser.rs:1)
 - **Finding:** The product uses an embedded Tauri webview. No extension manifest, content script package, Native Messaging host, browser registration, or Chrome/Edge integration exists.
 - **Impact:** The documented extension requirement is not implemented.
 - **Remediation:** Choose one supported architecture. If Chrome/Edge extension support remains required, implement authenticated messaging and separate browser packages before beta.
@@ -64,7 +64,7 @@ Confirmed in the current checkout:
 ### CA-P1-002 — No persistent autonomous-agent runtime
 
 - **Category:** Agent autonomy
-- **Evidence:** [src-tauri/src/lib.rs:91](/Users/rahulkavati/github/career-agent-source/src-tauri/src/lib.rs:91)
+- **Evidence:** [src-tauri/src/lib.rs:91](src-tauri/src/lib.rs:91)
 - **Finding:** The scheduler checks whether a scan is due and starts a scan. There is no durable task queue, goal model, tool registry, checkpointing, task lease, crash recovery, or persistent execution state.
 - **Impact:** The implementation is a scheduled scanner, not a persistent agent. Work is lost across crashes and partial failures.
 - **Remediation:** Implement a narrow deterministic workflow engine with durable task states, retries, checkpoints, cancellation, and approval gates.
@@ -74,7 +74,7 @@ Confirmed in the current checkout:
 ### CA-P1-003 — Empty source responses can close all jobs for a company
 
 - **Category:** Discovery reliability
-- **Evidence:** [src-tauri/src/scan.rs:188](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:188), [src-tauri/src/scan.rs:193](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:193)
+- **Evidence:** [src-tauri/src/scan.rs:188](src-tauri/src/scan.rs:188), [src-tauri/src/scan.rs:193](src-tauri/src/scan.rs:193)
 - **Finding:** Any successful fetch is followed by a closure update for jobs not seen in the response. Parsers can return an empty vector when an upstream schema changes.
 - **Impact:** A transient or malformed response can make an entire company's active jobs disappear.
 - **Remediation:** Add schema/completeness checks, minimum-result thresholds, response fingerprints, and delayed closure after repeated confirmed misses.
@@ -84,8 +84,8 @@ Confirmed in the current checkout:
 ### CA-P1-004 — Resume custom protocol exposes a privacy-sensitive surface
 
 - **Category:** Security, privacy
-- **Evidence:** [src-tauri/src/lib.rs:126](/Users/rahulkavati/github/career-agent-source/src-tauri/src/lib.rs:126), [src-tauri/src/lib.rs:135](/Users/rahulkavati/github/career-agent-source/src-tauri/src/lib.rs:135)
-- **Finding:** The custom protocol serves the original resume and sets `Access-Control-Allow-Origin: *`, while arbitrary HTTP(S) websites are loaded in an application webview: [browser.rs:85](/Users/rahulkavati/github/career-agent-source/src-tauri/src/browser.rs:85).
+- **Evidence:** [src-tauri/src/lib.rs:126](src-tauri/src/lib.rs:126), [src-tauri/src/lib.rs:135](src-tauri/src/lib.rs:135)
+- **Finding:** The custom protocol serves the original resume and sets `Access-Control-Allow-Origin: *`, while arbitrary HTTP(S) websites are loaded in an application webview: [browser.rs:85](src-tauri/src/browser.rs:85).
 - **Impact:** Depending on platform WebView behavior, external content may be able to request local resume content.
 - **Remediation:** Remove wildcard CORS, use one-time authenticated tokens, isolate resume rendering from external browsing, and validate on WebKit and WebView2.
 - **Complexity:** Medium.
@@ -94,7 +94,7 @@ Confirmed in the current checkout:
 ### CA-P1-005 — Full data deletion is missing
 
 - **Category:** Privacy
-- **Evidence:** [src-tauri/src/commands.rs:76](/Users/rahulkavati/github/career-agent-source/src-tauri/src/commands.rs:76), [src-tauri/src/commands.rs:699](/Users/rahulkavati/github/career-agent-source/src-tauri/src/commands.rs:699)
+- **Evidence:** [src-tauri/src/commands.rs:76](src-tauri/src/commands.rs:76), [src-tauri/src/commands.rs:699](src-tauri/src/commands.rs:699)
 - **Finding:** The application can remove the AI key and some resume rows, but has no complete deletion workflow for profile, answers, jobs, applications, activity, scans, AI usage, logs, original files, and the database.
 - **Impact:** The local-first privacy promise is incomplete.
 - **Remediation:** Add a transactional “delete all data” flow with keychain removal, file cleanup, log cleanup, confirmation, and verification.
@@ -104,7 +104,7 @@ Confirmed in the current checkout:
 ### CA-P1-006 — Data export is incomplete
 
 - **Category:** Privacy, portability
-- **Evidence:** [src-tauri/src/commands.rs:609](/Users/rahulkavati/github/career-agent-source/src-tauri/src/commands.rs:609)
+- **Evidence:** [src-tauri/src/commands.rs:609](src-tauri/src/commands.rs:609)
 - **Finding:** Export includes profile, settings, resumes, applications, answers, and saved jobs, but omits companies, discovered sources, hidden/closed jobs, scans, activity, AI usage, original resume metadata/file, and database state.
 - **Impact:** Users cannot fully migrate or reproduce their data.
 - **Remediation:** Define and version a complete export schema; optionally package original files.
@@ -114,7 +114,7 @@ Confirmed in the current checkout:
 ### CA-P1-007 — Cross-platform release readiness is unverified
 
 - **Category:** Release engineering
-- **Evidence:** [ci.yml:8](/Users/rahulkavati/github/career-agent-source/.github/workflows/ci.yml:8), [release.yml:15](/Users/rahulkavati/github/career-agent-source/.github/workflows/release.yml:15)
+- **Evidence:** [ci.yml:8](.github/workflows/ci.yml:8), [release.yml:15](.github/workflows/release.yml:15)
 - **Finding:** CI runs Ubuntu only. The release matrix declares macOS and Windows builds but does not establish platform smoke tests, signing gates, clean-machine installation tests, or runtime validation.
 - **Impact:** Windows WebView2, keychain, tray, printing, custom protocols, signing, and installer behavior remain unknown.
 - **Remediation:** Add macOS Intel/Apple Silicon and Windows CI, signed artifact checks, installer smoke tests, and clean-machine validation.
@@ -124,7 +124,7 @@ Confirmed in the current checkout:
 ### CA-P1-008 — Import cancellation does not cancel AI work
 
 - **Category:** AI reliability and cost
-- **Evidence:** [src-tauri/src/commands.rs:161](/Users/rahulkavati/github/career-agent-source/src-tauri/src/commands.rs:161), [src-tauri/src/commands.rs:197](/Users/rahulkavati/github/career-agent-source/src-tauri/src/commands.rs:197)
+- **Evidence:** [src-tauri/src/commands.rs:161](src-tauri/src/commands.rs:161), [src-tauri/src/commands.rs:197](src-tauri/src/commands.rs:197)
 - **Finding:** Cancellation increments a generation counter, but the in-flight request continues until it finishes.
 - **Impact:** Cancellation does not stop latency, provider usage, or memory consumption.
 - **Remediation:** Propagate cancellation tokens to all HTTP and AI operations.
@@ -134,7 +134,7 @@ Confirmed in the current checkout:
 ### CA-P1-009 — No backup, restore, or corruption recovery workflow
 
 - **Category:** Persistence
-- **Evidence:** [src-tauri/src/db.rs:12](/Users/rahulkavati/github/career-agent-source/src-tauri/src/db.rs:12)
+- **Evidence:** [src-tauri/src/db.rs:12](src-tauri/src/db.rs:12)
 - **Finding:** SQLite is opened and migrated, but there is no backup rotation, restore validation, integrity check, or migration recovery path.
 - **Impact:** A damaged database or failed upgrade can permanently lose career data.
 - **Remediation:** Add atomic versioned backups, restore validation, integrity checks, and migration recovery.
@@ -144,7 +144,7 @@ Confirmed in the current checkout:
 ### CA-P1-010 — Referential integrity is incomplete
 
 - **Category:** Database
-- **Evidence:** [src-tauri/migrations/0001_init.sql:22](/Users/rahulkavati/github/career-agent-source/src-tauri/migrations/0001_init.sql:22)
+- **Evidence:** [src-tauri/migrations/0001_init.sql:22](src-tauri/migrations/0001_init.sql:22)
 - **Finding:** `company_id`, `job_id`, and `resume_id` columns exist without foreign-key constraints or explicit cascade policy.
 - **Impact:** Orphaned applications and resume references can accumulate.
 - **Remediation:** Add foreign keys through a migration and test cleanup/cascade behavior.
@@ -154,7 +154,7 @@ Confirmed in the current checkout:
 ### CA-P1-011 — Job-source requests lack robust retry and rate-limit policy
 
 - **Category:** Discovery reliability
-- **Evidence:** [src-tauri/src/sources.rs:43](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:43)
+- **Evidence:** [src-tauri/src/sources.rs:43](src-tauri/src/sources.rs:43)
 - **Finding:** Source requests make one HTTP attempt. The AI client has retry logic, but ATS-source fetching does not have equivalent retry-after handling, backoff, pagination, or source health state.
 - **Impact:** Temporary errors cause missing jobs and repeated load on public APIs.
 - **Remediation:** Add per-source retry/backoff, rate limits, pagination, response validation, and health tracking.
@@ -163,20 +163,20 @@ Confirmed in the current checkout:
 
 ## P2 — Medium findings
 
-1. **Prompt-based JSON rather than provider schema enforcement.** [ai.rs:200](/Users/rahulkavati/github/career-agent-source/src-tauri/src/ai.rs:200)
-2. **Sensitive AI response fragments can enter logs.** [ai.rs:210](/Users/rahulkavati/github/career-agent-source/src-tauri/src/ai.rs:210)
-3. **Autofill has no iframe, shadow DOM, or robust dynamic-form support.** [autofill.js:82](/Users/rahulkavati/github/career-agent-source/src-tauri/src/autofill.js:82)
-4. **Autofill performs no post-fill validation.** [autofill.js:61](/Users/rahulkavati/github/career-agent-source/src-tauri/src/autofill.js:61)
-5. **Full rescoring reads and updates every open job.** [scan.rs:74](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:74)
-6. **Activity, AI usage, scans, closed jobs, and FTS data have no retention policy.** [0001_init.sql:60](/Users/rahulkavati/github/career-agent-source/src-tauri/migrations/0001_init.sql:60)
-7. **Resume import and file commands have no explicit size/path policy.** [commands.rs:168](/Users/rahulkavati/github/career-agent-source/src-tauri/src/commands.rs:168)
+1. **Prompt-based JSON rather than provider schema enforcement.** [ai.rs:200](src-tauri/src/ai.rs:200)
+2. **Sensitive AI response fragments can enter logs.** [ai.rs:210](src-tauri/src/ai.rs:210)
+3. **Autofill has no iframe, shadow DOM, or robust dynamic-form support.** [autofill.js:82](src-tauri/src/autofill.js:82)
+4. **Autofill performs no post-fill validation.** [autofill.js:61](src-tauri/src/autofill.js:61)
+5. **Full rescoring reads and updates every open job.** [scan.rs:74](src-tauri/src/scan.rs:74)
+6. **Activity, AI usage, scans, closed jobs, and FTS data have no retention policy.** [0001_init.sql:60](src-tauri/migrations/0001_init.sql:60)
+7. **Resume import and file commands have no explicit size/path policy.** [commands.rs:168](src-tauri/src/commands.rs:168)
 8. **No end-to-end, browser-fixture, security, or cross-platform test suite exists.**
 
 ## P3 — Low findings
 
 1. `commands.rs` is a large application-service boundary and should be split as the product grows.
-2. `AppError` exposes low-level provider/database messages directly to the UI. [error.rs:4](/Users/rahulkavati/github/career-agent-source/src-tauri/src/error.rs:4)
-3. Preview HTML has a global in-memory map with only a total-entry threshold. [commands.rs:758](/Users/rahulkavati/github/career-agent-source/src-tauri/src/commands.rs:758)
+2. `AppError` exposes low-level provider/database messages directly to the UI. [error.rs:4](src-tauri/src/error.rs:4)
+3. Preview HTML has a global in-memory map with only a total-entry threshold. [commands.rs:758](src-tauri/src/commands.rs:758)
 4. The checkout contains generated artifacts, logs, archives, `dist`, and `node_modules`, making clean auditing harder.
 5. The supplied directory is not a Git worktree, so history and tracked-file provenance could not be validated.
 

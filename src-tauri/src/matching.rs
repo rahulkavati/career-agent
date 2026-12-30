@@ -111,6 +111,18 @@ impl<'a> Matcher<'a> {
             return 0.6;
         }
         let fit = self.roles.iter().map(|r| normalize::title_fit(title, r)).fold(0.0, f64::max);
+        // "Electrical Engineer II" shares "Engineer" with "Software Engineer", but it is another discipline: unless
+        // your target roles name that discipline, it fits poorly. Titles that also say software/data/ML are kept.
+        let other = OTHER_DISCIPLINE.is_match(title) && !SOFTWARE_WORDS.is_match(title) && !self.roles.iter().any(|r| OTHER_DISCIPLINE.is_match(r));
+        let fit = if other { fit * 0.3 } else { fit };
+        // "RF Engineer, AI Expert", "Robotics SME": contract work training AI models, not an engineering job.
+        let fit = if AI_GIG.is_match(title) { fit * 0.4 } else { fit };
+        // "Engineer II", "Device Engineer I": an engineering title that never says software. For a software target it
+        // is usually another discipline (an electrical contractor's "Engineer II"), so it ranks well below real matches.
+        let software_target = self.roles.iter().any(|r| SOFTWARE_WORDS.is_match(r) || SWE_EXTRA.is_match(r));
+        let fit = if software_target && !SOFTWARE_WORDS.is_match(title) && !SWE_EXTRA.is_match(title) && !self.roles.iter().any(|r| normalize::title_core(r) == normalize::title_core(title)) { fit * 0.45 } else { fit };
+        // IT and application support is a different job from building software.
+        let fit = if SUPPORT_ROLE.is_match(title) && !self.roles.iter().any(|r| SUPPORT_ROLE.is_match(r)) { fit * 0.5 } else { fit };
         // "Android Engineer" fits a generic software target by title, but not someone with no iOS or Android work.
         if !self.native_mobile && NATIVE_MOBILE.is_match(title) { fit * 0.55 } else { fit }
     }
@@ -230,6 +242,12 @@ impl<'a> Matcher<'a> {
     }
 }
 
+static AI_GIG: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)\bai expert\b|\bsubject matter expert\b|\bsme\b|\bai trainer\b|\bai tutor\b").unwrap());
+static OTHER_DISCIPLINE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)\b(electrical|mechanical|manufacturing|industrial|process|chemical|civil|materials?|metallurgy|thermal|structural|mechatronics?|flight dynamics|propulsion|avionics|rf|antenna|optical|supplier development|quality|production|facilities|hvac|cad|weapons|hardware|harnessing|test engineer|controls engineer|automation & controls)\b").unwrap());
+static SOFTWARE_WORDS: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)\b(software|developer|data|machine learning|ml|full[ -]?stack|backend|back-end|frontend|front-end|cloud|platform|devops|web|application|applications)\b").unwrap());
+/// Software titles that SOFTWARE_WORDS misses.
+static SWE_EXTRA: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)\b(ai|sde|swe|sre|programmer|coder|forward deployed|member of technical staff|mts|research engineer|founding engineer|product engineer|infrastructure|systems engineer|security engineer|automation engineer|qa engineer|test automation|computer vision|nlp|llm|quant(itative)? (developer|engineer)|blockchain|game (developer|engineer)|site reliability)\b").unwrap());
+static SUPPORT_ROLE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)\b(application support|technical support|it support|desktop support|help ?desk|support engineer|support specialist|service desk)\b").unwrap());
 static NATIVE_MOBILE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)\b(android|ios|swift|swiftui|kotlin|objective-c|mobile)\b").unwrap());
 
 fn word_regex(needle: &str) -> Option<Regex> {
@@ -244,7 +262,7 @@ fn word_regex(needle: &str) -> Option<Regex> {
 pub fn score_key(p: &Profile, prefs: &Preferences) -> String {
     let mut h = Sha256::new();
     // Bump when scoring or duplicate rules change, so every job is redone once.
-    h.update("pipeline-5");
+    h.update("pipeline-10");
     h.update(serde_json::to_string(&(&p.skills, p.years_experience, &p.headline)).unwrap_or_default());
     h.update(serde_json::to_string(prefs).unwrap_or_default());
     h.update(chrono::Utc::now().format("%Y-%m-%d").to_string()); // recency changes daily
@@ -322,8 +340,8 @@ pub struct Visa {
 }
 
 pub fn visa(text: &str) -> Visa {
-    static NO: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)(unable|not able|cannot|can't|can not|won't|will not|does not|do not|doesn't|don't|not)\s+(to\s+)?(currently\s+)?(provide|offer|support|sponsor)\w*\s*(any\s+)?(employment\s+)?(visa|sponsor|h-?1)|without\s+(the\s+)?(need\s+for\s+)?(current\s+or\s+future\s+|present\s+or\s+future\s+)?(employer\s+|visa\s+|employment\s+)?sponsorship|not\s+(be\s+)?(eligible|available|able)\s+(for|to)\s+(visa\s+)?sponsor|sponsorship\s+(is\s+)?(not|unavailable)|no\s+(visa\s+)?sponsorship|(unable|not able|cannot|can't|can not|won't|will not|does not|do not|doesn't|don't)\s+(to\s+)?(currently\s+)?sponsor\b|(not|unable to|cannot)\s+(\w+\s+){0,3}(offer|provide)\s+(any\s+)?(immigration|work authorization|visa)[\w\s-]{0,20}(support|sponsorship)|forms? of work authorization that require (immigration )?(support|sponsorship)|(f-?1|opt|cpt|stem opt|h-?1b)[^.]{0,60}\b(not eligible|ineligible|will not be considered)").unwrap());
-    static CITIZEN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)u\.?s\.?\s+citizen(ship)?\s+(is\s+)?required|must\s+be\s+(a\s+)?u\.?s\.?\s+citizen|(security|secret|top secret)\s+clearance|ts/sci|green\s+card\s+holders?\s+only|only\s+(u\.?s\.?\s+)?citizens").unwrap());
+    static NO: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)(unable|not able|cannot|can't|can not|won't|will not|does not|do not|doesn't|don't|not)\s+(to\s+)?(currently\s+)?(provide|offer|support|sponsor)\w*\s*(any\s+)?(employment\s+)?(visa|sponsor|h-?1)|without\s+(the\s+)?(need\s+for\s+)?(current\s+or\s+future\s+|present\s+or\s+future\s+)?(employer\s+|visa\s+|employment\s+)?sponsorship|not\s+(be\s+)?(eligible|available|able)\s+(for|to)\s+(visa\s+)?sponsor|sponsorship\s+(is\s+)?(not|unavailable)|no\s+(visa\s+)?sponsorship|(unable|not able|cannot|can't|can not|won't|will not|does not|do not|doesn't|don't)\s+(to\s+)?(currently\s+)?sponsor\b|(not|unable to|cannot)\s+(\w+\s+){0,3}(offer|provide)\s+(any\s+)?(immigration|work authorization|visa)[\w\s-]{0,20}(support|sponsorship)|forms? of work authorization that require (immigration )?(support|sponsorship)|(f-?1|opt|cpt|stem opt|h-?1b)[^.]{0,60}\b(not eligible|ineligible|will not be considered)|sponsorship[^.]{0,120}\bis\s+not\s+available|without\s+(\w+\s+){0,4}(need|requirement)\s+(for|of)\s+(\w+\s+){0,3}sponsorship|now\s+or\s+in\s+the\s+future\s+(require|need)[^.]{0,40}sponsorship[^.]{0,40}(not|ineligible)").unwrap());
+    static CITIZEN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)u\.?s\.?\s+citizen(ship)?\s+(is\s+)?required|must\s+be\s+(a\s+)?u\.?s\.?\s+citizen|(security|secret|top secret)\s+clearance|ts/sci|green\s+card\s+holders?\s+only|only\s+(u\.?s\.?\s+)?citizens|(must|required\s+to|requires?|need\s+to)\s+(be\s+)?(a\s+)?(\w+\s+){0,6}u\.?s\.?\s+persons?\b|u\.?s\.?\s+persons?\s+(as\s+defined|only|status\s+is\s+required)|(\bitar\b|export\s+control)[^.]{0,80}(require|must|eligib)|public\s+trust|lived\s+in\s+the\s+(united\s+states|u\.?s\.?)\s+(for\s+)?(at\s+least\s+)?3\s+(out\s+)?of\s+the\s+(past|last)\s+5\s+years").unwrap());
     static YES: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)visa\s+sponsorship\s+(is\s+)?(available|provided|offered)|(we|will|can|able to|happy to|open to|do)\s+(provide\s+|offer\s+)?(visa\s+)?sponsor(ship)?|sponsor(ing|s)?\s+(h-?1b|visas?|work\s+visas?)|h-?1b\s+(sponsorship|transfer)|sponsorship\s+(is\s+)?available|\bvisa:\s*yes|\bvisa\s+sponsorship\b").unwrap());
     static OPT: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"\b(OPT|CPT)\b|(?i)optional\s+practical\s+training").unwrap());
     static STEM: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)stem[\s-]*opt").unwrap());
@@ -342,6 +360,42 @@ pub fn visa(text: &str) -> Visa {
 }
 
 #[cfg(test)]
+mod visa_wording_tests {
+    use super::visa;
+    #[test]
+    fn restrictions_are_read() {
+        assert!(visa("Authorization to work in the USA without restriction or need for sponsorship").no_sponsor);
+        assert!(visa("Applicants must be U.S. persons as defined by ITAR.").citizens_only);
+        assert!(visa("This role requires access to ITAR-controlled data; candidates must be eligible under export control rules.").citizens_only);
+        assert!(!visa("We sponsor H-1B visas and welcome OPT candidates.").no_sponsor);
+        assert!(!visa("Our products serve U.S. persons and businesses worldwide.").citizens_only);
+        assert!(visa("Please note that sponsorship of new applicants for employment authorization, or any other immigration-related support, is not available for this position.").no_sponsor);
+        assert!(visa("Candidates must be able to obtain and maintain a Public Trust clearance").citizens_only);
+        assert!(visa("Candidates must have lived in the United States 3 out of the past 5 years").citizens_only);
+        // "military" contains the letters "itar": not an ITAR rule.
+        assert!(!visa("Military fellows and part-time employees are not eligible for benefits. Applicants must pass a background check.").citizens_only);
+    }
+}
+
+#[cfg(test)]
+mod discipline_tests {
+    use super::*;
+    #[test]
+    fn other_disciplines_fit_poorly() {
+        let profile = Profile { skills: vec!["Java".into()], ..Default::default() };
+        let prefs = Preferences { roles: vec!["Software Engineer".into()], ..Default::default() };
+        let m = Matcher::new(&profile, &prefs);
+        assert!(m.title_fit("Software Engineer II") >= 0.8);
+        assert!(m.title_fit("Electrical Engineer II - Responsible Engineer") < 0.4, "{}", m.title_fit("Electrical Engineer II"));
+        assert!(m.title_fit("Manufacturing Production Process Engineer I") < 0.4);
+        assert!(m.title_fit("Software Engineer, Application Security") >= 0.5);
+        assert!(m.title_fit("Hardware Software Integration Engineer") >= 0.5);
+        assert!(m.title_fit("Electrical Engineer, AI Expert") < 0.3);
+        assert!(m.title_fit("Security Researcher, AI Expert") < 0.4);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Education, Experience};
@@ -351,7 +405,7 @@ mod tests {
     }
     fn profile() -> Profile {
         Profile { skills: vec!["Python".into(), "React".into(), "TypeScript".into(), "AWS".into(), "C#".into()], years_experience: 1.0,
-            education: vec![Education { school: "CSULB".into(), degree: "MS".into(), field: "Computer Science".into(), end: "Dec 2026".into() }],
+            education: vec![Education { school: "CSULB".into(), degree: "MS".into(), field: "Computer Science".into(), end: "Dec 2026".into(), ..Default::default() }],
             experience: vec![Experience { title: "Software Engineer Intern".into(), ..Default::default() }], ..Default::default() }
     }
     fn run(title: &str, location: &str, desc: &str) -> LocalScore {

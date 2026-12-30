@@ -1,0 +1,59 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>My Experience</title></head>
+<body>
+<!-- A synthetic page shaped like a Workday tenant whose block titles are plain divs, not heading tags (RTX-style).
+     #pre=N starts with N blocks already filled by the site's own resume reader; #dead makes "Add" do nothing.
+     Test data only. -->
+<h2>My Experience</h2>
+<div data-automation-id="formField-url"><label>Website</label><input type="text"></div>
+<div data-automation-id="workExperienceSection" id="wx">
+  <div class="sectionTitle">Work Experience</div>
+  <div id="wx-blocks"></div>
+  <button data-automation-id="add-button" id="addwx">Add</button>
+</div>
+<div data-automation-id="educationSection" id="ed">
+  <div class="sectionTitle">Education</div>
+  <div id="ed-blocks"></div>
+  <button data-automation-id="add-button" id="added">Add</button>
+</div>
+<script>
+const props = (el, p) => { el.__reactProps$test = p; };
+const opts = new URLSearchParams(location.hash.slice(1));
+let wn = 0, en = 0;
+function box(label) {
+  const i = document.createElement('input'); i.setAttribute('aria-label', label); i.placeholder = label === 'Month' ? 'MM' : 'YYYY';
+  i.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp') i.value = String((parseInt(i.value || '0', 10) || 0) + 1); });
+  return i;
+}
+function addWork(pre) {
+  wn += 1;
+  const g = document.createElement('div'); g.setAttribute('data-fkit-id', 'workExperience-' + wn);
+  g.innerHTML = `<div class="panelHead"><div data-automation-id="panelTitle"><span>Work Experience ${wn}</span></div><button>Delete</button></div>
+    <div data-automation-id="formField-jobTitle"><label>Job Title<abbr>*</abbr></label><input type="text"></div>
+    <div data-automation-id="formField-companyName"><label>Company<abbr>*</abbr></label><input type="text"></div>
+    <div data-automation-id="formField-location"><label>Location</label><input type="text"></div>
+    <div data-automation-id="formField-currentlyWorkHere"><label><input type="checkbox">I currently work here</label></div>
+    <div data-automation-id="formField-startDate"><label>From*</label><div role="group" data-automation-id="dateInputWrapper"></div></div>
+    <div data-automation-id="formField-endDate"><label>To*</label><div role="group" data-automation-id="dateInputWrapper"></div></div>
+    <div data-automation-id="formField-roleDescription"><label>Role Description</label><textarea></textarea></div>`;
+  for (const w of g.querySelectorAll('[data-automation-id="dateInputWrapper"]')) w.append(box('Month'), box('Year'));
+  if (pre) { const t = g.querySelectorAll('input[type=text]'); t[0].value = pre[0]; t[1].value = pre[1]; t[2].value = pre[2]; }
+  document.getElementById('wx-blocks').appendChild(g);
+}
+function addEdu() {
+  en += 1;
+  const g = document.createElement('div');
+  g.innerHTML = `<div data-automation-id="panelTitle">Education ${en}</div>
+    <div data-automation-id="formField-schoolName"><label>School or University*</label><input type="text"></div>
+    <div data-automation-id="formField-degree"><label>Degree*</label><select><option value="">Select One</option><option>Bachelor's Degree</option><option>Master's Degree</option><option>Doctorate</option><option>High School Diploma</option></select></div>
+    <div data-automation-id="formField-fieldOfStudy"><label>Field of Study</label><input type="text"></div>`;
+  document.getElementById('ed-blocks').appendChild(g);
+}
+const pre = +(opts.get('pre') || 0);
+const parsed = [["Research Assistant", "California State University", "Hills"], ["Full Stack Engineer", "Example Health", "Hyderabad India"], ["Research Assistant", "State University", "Long Beach, CA"]];
+for (let k = 0; k < pre; k++) addWork(parsed[k]);
+document.getElementById('addwx').addEventListener('click', () => { if (!opts.has('dead')) addWork(); window.__adds = (window.__adds || 0) + 1; });
+document.getElementById('added').addEventListener('click', () => addEdu());
+window.__blocks = () => ({ work: wn, edu: en, adds: window.__adds || 0 });
+</script>
+</body></html>

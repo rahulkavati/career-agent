@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Apply</title></head><body>
+<h1>Application: AI Field Developer</h1>
+<!-- Shaped like a Rippling (ats.rippling.com) application. Test data only. -->
+<form id="f">
+ <label id="fn-label">First name</label><input id="fn" aria-labelledby="fn-label">
+ <label id="em-label">Email</label><input id="em" aria-labelledby="em-label">
+ <label id="ph-label">Phone number</label><div class="phone"><div><div><input id="cc" role="combobox" aria-haspopup="listbox" placeholder="Search" value="+1 US"></div></div><div><input id="ph" type="tel" aria-labelledby="ph-label"></div></div>
+ <label id="loc-label">Location</label><input id="loc" aria-labelledby="loc-label" aria-autocomplete="list" aria-haspopup="listbox" aria-label="textbox" aria-required="true">
+ <label id="g-label">Gender</label><div id="g" role="combobox" aria-labelledby="g-label" aria-label="Select..." aria-haspopup="listbox" aria-expanded="false" tabindex="0">Select...</div>
+ <label id="pr-label">Pronouns</label><input id="pr" role="combobox" aria-labelledby="pr-label" aria-haspopup="listbox" placeholder="Search">
+ <button type="submit" id="go" disabled>Apply</button>
+</form>
+<script>
+const props = (el, p) => { el.__reactProps$t = p; };
+const state = {};
+function menu(owner, id, items, choose) {
+  let ul = document.getElementById(id);
+  if (ul) { ul.remove(); owner.setAttribute('aria-expanded', 'false'); owner.removeAttribute('aria-controls'); return; }
+  ul = document.createElement('ul'); ul.id = id; ul.setAttribute('role', 'listbox');
+  items.forEach((t, i) => { const li = document.createElement('li'); li.setAttribute('role', 'option'); li.id = id + '-option-' + i; li.textContent = t;
+    props(li, { onClick: () => { choose(t); ul.remove(); owner.setAttribute('aria-expanded', 'false'); owner.removeAttribute('aria-controls'); } }); ul.appendChild(li); });
+  document.body.appendChild(ul); owner.setAttribute('aria-expanded', 'true'); owner.setAttribute('aria-controls', id);
+}
+const g = document.getElementById('g');
+g.addEventListener('click', () => menu(g, 'g-list', ['Male', 'Female', 'Non-binary', 'Choose not to disclose'], (t) => { g.textContent = t; state.gender = t; }));
+const pr = document.getElementById('pr');
+pr.addEventListener('mousedown', () => { if (!document.getElementById('pr-list')) menu(pr, 'pr-list', ['He/him', 'She/her', 'They/them'], (t) => { pr.value = t; state.pronouns = t; }); });
+const loc = document.getElementById('loc');
+props(loc, { onChange: (e) => { e.persist();
+  document.getElementById('loc-list')?.remove();
+  const q = e.target.value.toLowerCase(); if (!q) return;
+  // Like a place search: answers arrive after a delay, written out in full, and only for a plain city name.
+  setTimeout(() => {
+    if (q.includes(',')) return;
+    menu(loc, 'loc-list', ['Long Beach, New York, United States', 'Long Beach, California, United States'].filter((x) => x.toLowerCase().startsWith(q)), (t) => { loc.value = t; state.location = t; });
+  }, 1200);
+}});
+document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); state.submitted = true; });
+window.__state = state;
+</script></body></html>

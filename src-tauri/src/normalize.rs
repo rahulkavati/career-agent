@@ -172,6 +172,11 @@ pub fn parse_location(raw: &str) -> Place {
             }
         }
     }
+    // "Vancouver" alone is the Canadian city; Vancouver, Washington says so.
+    let lower = original.to_lowercase();
+    if p.countries.is_empty() && has_word(&lower, "vancouver") && !has_word(&lower, "wa") && !lower.contains("washington") {
+        p.countries.insert("CA");
+    }
     // "Georgia" alone is ambiguous; with a US city it is the state, so the country is US only.
     if p.countries.contains("US") && p.countries.contains("OTHER") && original.to_lowercase().contains("georgia") && !OTHER_COUNTRIES.iter().any(|c| *c != "georgia" && has_word(&original.to_lowercase(), c)) {
         p.countries.remove("OTHER");
@@ -229,9 +234,18 @@ impl Level {
     }
 }
 
+#[cfg(test)]
+mod staff_plus_test {
+    #[test]
+    fn staff_plus_is_staff() {
+        assert_eq!(super::level("Staff+ Hypervisor Engineer, Security Labs"), Some(super::Level::Staff));
+        assert_eq!(super::level("Software Engineer (Level 5)"), Some(super::Level::Senior));
+    }
+}
+
 pub fn level(title: &str) -> Option<Level> {
     // "Member of Technical Staff" is the standard engineer title at many AI labs, not a Staff level.
-    let t = format!(" {} ", title.to_lowercase().replace("technical staff", "technical team").replace(['(', ')', ',', '/', '-', '–', '|', ':'], " "));
+    let t = format!(" {} ", title.to_lowercase().replace("technical staff", "technical team").replace(['(', ')', ',', '/', '-', '–', '|', ':', '+'], " "));
     let has = |w: &str| t.contains(&format!(" {w} "));
     if has("intern") || has("internship") || has("co op") || has("coop") || t.contains(" summer 20") {
         Some(Level::Intern)
@@ -241,7 +255,7 @@ pub fn level(title: &str) -> Option<Level> {
         Some(Level::Principal)
     } else if has("staff") || has("architect") {
         Some(Level::Staff)
-    } else if has("senior") || has("sr") || has("sr.") || has("lead") || has("iii") || has("iv") || has("level 3") || has("l5") || has("e5") || trailing_level(&t) >= 3 {
+    } else if has("senior") || has("sr") || has("sr.") || has("lead") || has("iii") || has("iv") || has("level 3") || has("level 4") || has("level 5") || has("level 6") || has("l5") || has("e5") || trailing_level(&t) >= 3 {
         Some(Level::Senior)
     } else if trailing_level(&t) == 1 || has("new grad") || has("new graduate") || has("graduate") || has("entry level") || has("entry") || has("junior") || has("jr") || has("jr.")
         || has("early career") || has("university") || has("apprentice") || has("associate") || has("i") || has("level 1") || has("l3") || has("e3")
@@ -424,6 +438,40 @@ fn word_overlap(a: &str, b: &str) -> f64 {
 // ---------- duplicates ----------
 
 /// Same company and same role, whatever the location or source: one posting per (company, role).
+/// The posting's own identity from its link, when the job system has one: the same posting found on the new-grad
+/// list and on the company board is one job even when the two titles are written differently.
+pub fn posting_key(url: &str) -> Option<String> {
+    static RES: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| vec![
+        ("gh", Regex::new(r"(?i)greenhouse\.io/[^?#]*?/jobs/(\d+)").unwrap()),
+        ("gh", Regex::new(r"(?i)[?&]gh_jid=(\d+)").unwrap()),
+        ("lever", Regex::new(r"(?i)lever\.co/[^/]+/([0-9a-f-]{36})").unwrap()),
+        ("ashby", Regex::new(r"(?i)ashbyhq\.com/[^/]+/([0-9a-f-]{36})").unwrap()),
+        ("workable", Regex::new(r"(?i)workable\.com/(?:[^/]+/)?j/([0-9a-z]{6,})").unwrap()),
+        ("sr", Regex::new(r"(?i)smartrecruiters\.com/[^/]+/(\d{6,})").unwrap()),
+        ("wd", Regex::new(r"(?i)(\w+)\.wd\d+\.myworkdayjobs\.com/.*?_((?:JR|R|REQ)?-?\d{4,}(?:-\d+)?)(?:[/?#]|$)").unwrap()),
+    ]);
+    for (k, re) in RES.iter() {
+        if let Some(c) = re.captures(url) {
+            let id = c.iter().skip(1).flatten().map(|m| m.as_str().to_lowercase()).collect::<Vec<_>>().join(":");
+            return Some(format!("{k}:{id}"));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod posting_key_tests {
+    use super::posting_key;
+    #[test]
+    fn same_posting_same_key() {
+        assert_eq!(posting_key("https://apply.workable.com/weekday-1/j/F7299B70B0/apply"), posting_key("https://apply.workable.com/j/F7299B70B0"));
+        assert_eq!(posting_key("https://boards.greenhouse.io/cloudflare/jobs/8495452?gh_jid=8495452"), Some("gh:8495452".into()));
+        assert_eq!(posting_key("http://www.actively.ai/careers?gh_jid=5516477008"), Some("gh:5516477008".into()));
+        assert_eq!(posting_key("https://jobs.lever.co/ion/50fd812c-dded-459b-925a-d10c7eeb0a98/apply"), posting_key("https://jobs.lever.co/ion/50fd812c-dded-459b-925a-d10c7eeb0a98"));
+        assert_eq!(posting_key("https://example.com/careers/123"), None);
+    }
+}
+
 pub fn dedup_key(company: &str, title: &str) -> String {
     let c: String = company.to_lowercase().replace(['(', ')', ',', '.'], " ").split_whitespace()
         .filter(|w| !["inc", "llc", "ltd", "corp", "corporation", "co", "the", "technologies", "yc", "gmbh"].contains(w))
@@ -573,5 +621,45 @@ mod tests {
     fn requirements_section() {
         let d = "We are a great company with lots of history and perks. ".repeat(10) + "Requirements: Python, Rust, 3+ years of experience.";
         assert!(requirements(&d, 120).starts_with("Requirements"));
+    }
+}
+
+/// A location that names no place ("2 Locations", "Multiple Locations").
+pub fn vague_location(loc: &str) -> bool {
+    static V: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(\d+\s+locations?|multiple locations?|various locations?|see (job )?description)\s*$").unwrap());
+    V.is_match(loc)
+}
+
+/// The place a job board's own link names when the listing gives none:
+/// "…myworkdayjobs.com/AccentureCareers/job/Bengaluru/AGBG-…" → "Bengaluru".
+pub fn location_from_url(url: &str) -> Option<String> {
+    if !url.contains("myworkdayjobs.com") && !url.contains("myworkdaysite.com") {
+        return None;
+    }
+    let path = url.split("://").nth(1)?.split_once('/')?.1;
+    let segs: Vec<&str> = path.split('/').collect();
+    let i = segs.iter().position(|s| *s == "job")?;
+    let seg = segs.get(i + 1)?;
+    if seg.is_empty() || segs.len() < i + 3 {
+        return None;
+    }
+    let place = seg.replace(['-', '_'], " ");
+    let place = place.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!place.is_empty() && !place.chars().all(|c| c.is_ascii_digit())).then_some(place)
+}
+
+#[cfg(test)]
+mod place_from_link_tests {
+    use super::*;
+    #[test]
+    fn workday_links_name_the_office() {
+        assert_eq!(location_from_url("https://accenture.wd103.myworkdayjobs.com/AccentureCareers/job/Bengaluru/AGBG-Full-Stack_R1"), Some("Bengaluru".into()));
+        assert_eq!(location_from_url("https://x.wd5.myworkdayjobs.com/site/job/US-CA-Santa-Clara/SWE_JR1"), Some("US CA Santa Clara".into()));
+        assert_eq!(location_from_url("https://boards.greenhouse.io/x/jobs/1"), None);
+        assert!(vague_location("2 Locations") && vague_location("Multiple Locations") && !vague_location("Austin, TX"));
+        assert!(parse_location("Bengaluru").countries.contains("IN"));
+        assert!(parse_location("US CA Santa Clara").countries.contains("US"));
+        assert!(parse_location("Vancouver").countries.contains("CA"));
+        assert!(parse_location("Vancouver, WA").countries.contains("US"));
     }
 }

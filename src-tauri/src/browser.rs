@@ -193,6 +193,9 @@ pub struct FillData {
     email: String,
     phone: String,
     location: String,
+    address: String,
+    postal: String,
+    skills: Vec<String>,
     linkedin: String,
     github: String,
     website: String,
@@ -203,9 +206,25 @@ pub struct FillData {
     field: String,
     grad: String,
     answers: Vec<Answer>,
+    /// Every job and school on the profile, newest first, for forms that ask for each one (Workday's My Experience).
+    experience: Vec<FillJob>,
+    education: Vec<crate::model::Education>,
     file: Option<FillFile>,
     /// Skip the pauses that let you watch each field fill.
     fast: bool,
+    /// Your visa status in words ("F-1 OPT"), from Preferences, for choosing among several kinds of "Yes".
+    visa_status: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FillJob {
+    title: String,
+    company: String,
+    location: String,
+    start: String,
+    end: String,
+    description: String,
 }
 
 #[derive(Serialize)]
@@ -224,7 +243,7 @@ pub async fn fill_script(app: &AppHandle, st: &State<'_, AppState>, job_id: Opti
     let (file, resume_name) = match job_id {
         Some(id) => {
             let job = job_get(st.clone(), id.to_string()).await?;
-            match upload_file_for_job(app, &job.title).await {
+            match upload_file_for_job(app, &job.id, &job.title).await {
                 Ok((name, mime, bytes, rname)) => (Some(FillFile { name, mime, b64: base64::engine::general_purpose::STANDARD.encode(bytes) }), rname),
                 Err(e) => {
                     tracing::warn!("no resume file to attach: {e}");
@@ -243,11 +262,20 @@ pub async fn fill_script(app: &AppHandle, st: &State<'_, AppState>, job_id: Opti
     let cur = profile.experience.first().cloned().unwrap_or_default();
     let data = FillData {
         first, last, full: profile.name.clone(), email: profile.email.clone(), phone: profile.phone.clone(), location: profile.location.clone(),
+        address: profile.address.clone(), postal: profile.postal.clone(), skills: profile.skills.clone(),
         linkedin: link("linkedin"), github: link("github"), website,
         company: if cur.end.to_lowercase().contains("present") { cur.company.clone() } else { String::new() },
         title: profile.headline.clone(), school: edu.school, degree: edu.degree, field: edu.field, grad: edu.end,
         answers, file,
+        experience: profile.experience.iter().take(5).map(|x| FillJob {
+            title: x.title.clone(), company: x.company.clone(), location: x.location.clone(), start: x.start.clone(), end: x.end.clone(),
+            description: x.bullets.iter().map(|b| format!("• {b}")).collect::<Vec<_>>().join("\n"),
+        }).collect(),
+        education: recent_first(&profile.education).into_iter().take(3).collect(),
         fast: scan::settings(&st.db).await.map(|s| s.apply.speed == "fast").unwrap_or(false),
+        visa_status: scan::settings(&st.db).await.map(|s| match s.prefs.work_auth.as_str() {
+            "opt" => "F-1 OPT", "stem_opt" => "F-1 STEM OPT", "h1b" => "H-1B", "cpt" => "F-1 CPT", "tn" => "TN", "green_card" => "Green card", "citizen" => "US citizen", _ => "",
+        }.to_string()).unwrap_or_default(),
     };
     Ok((fill_script_from(&serde_json::to_value(&data)?), resume_name))
 }
@@ -298,6 +326,35 @@ pub async fn eval_value(w: &tauri::Webview, js: String, secs: u64) -> Result<ser
         }
     }
     Ok(v)
+}
+
+/// Education, most recent first (still studying, then the latest graduation): forms list it that way, and an
+/// "Education 1" block means the latest one. Entries without a year keep their order, after the dated ones.
+fn recent_first(list: &[crate::model::Education]) -> Vec<crate::model::Education> {
+    let year = |e: &crate::model::Education| -> i32 {
+        let t = e.end.to_lowercase();
+        if t.contains("present") || t.contains("current") || t.contains("now") || t.contains("expected") {
+            return 9999;
+        }
+        regex::Regex::new(r"(19|20)\d{2}").ok().and_then(|re| re.find(&t).and_then(|m| m.as_str().parse().ok())).unwrap_or(0)
+    };
+    let mut v: Vec<_> = list.iter().cloned().enumerate().collect();
+    v.sort_by(|(i, a), (j, b)| year(b).cmp(&year(a)).then(i.cmp(j)));
+    v.into_iter().map(|(_, e)| e).collect()
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use super::recent_first;
+    use crate::model::Education;
+    #[test]
+    fn masters_before_bachelors() {
+        let e = |d: &str, end: &str| Education { degree: d.into(), end: end.into(), ..Default::default() };
+        let got = recent_first(&[e("B.Tech", "May 2022"), e("M.S.", "Dec 2026"), e("Diploma", "")]);
+        assert_eq!(got.iter().map(|x| x.degree.as_str()).collect::<Vec<_>>(), ["M.S.", "B.Tech", "Diploma"]);
+        let got = recent_first(&[e("B.S.", "2019"), e("M.S.", "Expected May 2027")]);
+        assert_eq!(got[0].degree, "M.S.");
+    }
 }
 
 /// The fill's live progress: which field it is on and every field done so far.

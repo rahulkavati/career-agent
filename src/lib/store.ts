@@ -43,7 +43,8 @@ interface AppStore {
   undoApplied: (jobId: string) => Promise<void>;
   /** Gmail sign-in. In Career Agent's browser it also leaves a Google sign-in there for career sites. */
   gmailBusy: "" | "connect" | "sync";
-  connectGmail: (inApp: boolean) => Promise<void>;
+  /** Opens Google's permission page in the default browser and reads job emails once granted. */
+  connectGmail: (hint?: string) => Promise<void>;
   fail: (e: unknown) => void;
 }
 
@@ -121,17 +122,15 @@ export const useApp = create<AppStore>((set, get) => ({
     } catch (e) { get().fail(e); return false; }
   },
   gmailBusy: "",
-  connectGmail: async (inApp) => {
+  connectGmail: async (hint) => {
     set({ gmailBusy: "connect" });
     try {
-      const email = await api.gmailConnect(inApp);
-      // Back from Google's page in the app's browser to Applications.
-      if (get().view === "browser" && !get().browse?.jobId) { void api.browserClose().catch(() => {}); set({ browse: null, view: "applications" }); }
+      const email = await api.gmailConnect(hint);
       get().toast(`Connected ${email}`);
       set({ gmailBusy: "sync" });
       await api.gmailSync();
       get().bumpApps();
-    } catch (e) { get().fail(e); } finally { set({ gmailBusy: "" }); }
+    } catch (e) { if (!/cancelled/i.test(String((e as Error)?.message ?? e))) get().fail(e); } finally { set({ gmailBusy: "" }); }
   },
   undoApplied: async (jobId) => {
     try { await api.appliedUndo(jobId); get().bumpApps(); get().toast("Undone. It's no longer marked Applied."); } catch (e) { get().fail(e); }

@@ -114,11 +114,24 @@ async fn judge(ai: &Ai<'_>, brief: &str, batch: &[Row]) -> Result<Vec<Judged>> {
     Ok(out.results)
 }
 
+/// The score a job is ranked by: the AI's judgement when there is one, else the local score held slightly below.
+/// A job whose full posting couldn't be read was judged on its title alone, so it ranks below jobs that were
+/// checked for years, visa and clearance rules, but still shows.
+pub const UNREAD: usize = 200;
+pub fn final_score(local: f64, ai: Option<f64>, desc_len: usize) -> f64 {
+    let s = match ai {
+        Some(a) => 0.7 * a + 0.3 * local,
+        None => 0.9 * local,
+    };
+    if desc_len < UNREAD { s * 0.88 } else { s }
+}
+
 /// Final score and the top-100 shortlist. Pure database work, runs after every rescore and ranking.
 /// The AI judgement dominates when present; an unjudged job is held slightly below its local score.
 pub async fn shortlist(db: &Db, min_match: f64, size: i64) -> Result<i64> {
     let mut tx = db.begin().await?;
-    sqlx::query("UPDATE jobs SET final_score = CASE WHEN ai_score IS NOT NULL THEN 0.7 * ai_score + 0.3 * local_score ELSE 0.9 * local_score END WHERE closed = 0").execute(&mut *tx).await?;
+    // Same formula as `final_score`.
+    sqlx::query("UPDATE jobs SET final_score = (CASE WHEN ai_score IS NOT NULL THEN 0.7 * ai_score + 0.3 * local_score ELSE 0.9 * local_score END) * (CASE WHEN length(description) < 200 THEN 0.88 ELSE 1.0 END) WHERE closed = 0").execute(&mut *tx).await?;
     sqlx::query("UPDATE jobs SET shortlist = NULL WHERE shortlist IS NOT NULL").execute(&mut *tx).await?;
     sqlx::query(
         "UPDATE jobs SET shortlist = r.rn FROM (
@@ -130,11 +143,27 @@ pub async fn shortlist(db: &Db, min_match: f64, size: i64) -> Result<i64> {
     Ok(sqlx::query_scalar("SELECT COUNT(*) FROM jobs WHERE shortlist IS NOT NULL").fetch_one(db).await?)
 }
 
+/// Which copies are the same job: the grouping key for one row. Same posting (by its own id in the URL) or else
+/// same company and role.
+pub fn group_key(_url: &str, dedup_key: &str) -> String {
+    // Company + role. The same job is often posted several times on one board (a requisition per office, or the
+    // same requisition on a company's three career sites), each with its own id; the user wants it once.
+    dedup_key.to_string()
+}
+
 /// One posting per (company, role): the best-scoring copy stays, the others point at it.
 pub async fn dedup(db: &Db) -> Result<i64> {
-    let rows: Vec<(String, String, f64, String, String)> = sqlx::query_as(
-        "SELECT id, dedup_key, local_score, source, first_seen FROM jobs WHERE closed = 0 AND dedup_key != '' ORDER BY dedup_key",
+    let raw: Vec<(String, String, f64, String, String, String, String)> = sqlx::query_as(
+        "SELECT id, dedup_key, local_score, source, first_seen, url, state FROM jobs WHERE closed = 0 AND dedup_key != ''",
     ).fetch_all(db).await?;
+    // Same posting by its own id first (two titles for one posting), else same company and role. A copy you
+    // applied to or saved is the one kept, so its status shows on the job you see.
+    let mut rows: Vec<(String, String, f64, String, String)> = raw.into_iter().map(|(id, key, score, source, seen, url, state)| {
+        let key = group_key(&url, &key);
+        let rank = match state.as_str() { "applied" => 2.0e6, "saved" => 1.0e6, _ => 0.0 };
+        (id, key, score + rank, source, seen)
+    }).collect();
+    rows.sort_by(|a, b| a.1.cmp(&b.1));
     let mut updates: Vec<(String, Option<String>, i64)> = vec![];
     let mut i = 0;
     let mut dups = 0;

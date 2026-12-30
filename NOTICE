@@ -1,0 +1,14 @@
+Career Agent
+Copyright 2026 Rahul Kavati
+https://github.com/rahulkavati/career-agent
+
+Created by Rahul Kavati (https://github.com/rahulkavati).
+
+Under the Apache License, Version 2.0 (section 4), anyone who redistributes this
+software or a work built on it must keep this NOTICE file and the attribution
+above in their copy, along with the LICENSE file and any copyright notices in
+the source files.
+
+This product includes form-filling techniques adapted from Job App Filler
+(https://github.com/berellevy/job_app_filler), Copyright (c) 2024-present
+Dovber Levy, used under the BSD 3-Clause License. See THIRD_PARTY_NOTICES.md.

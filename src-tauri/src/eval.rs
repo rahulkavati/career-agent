@@ -62,7 +62,7 @@ fn profile() -> Profile {
         headline: "Software Engineer".into(),
         years_experience: 1.0,
         skills: ["Python", "Java", "React", "TypeScript", "AWS", "SQL", "PostgreSQL", "Docker", "PyTorch", "Node.js"].iter().map(|s| s.to_string()).collect(),
-        education: vec![Education { school: "California State University, Long Beach".into(), degree: "MS".into(), field: "Computer Science".into(), end: "Dec 2026".into() }],
+        education: vec![Education { school: "California State University, Long Beach".into(), degree: "MS".into(), field: "Computer Science".into(), end: "Dec 2026".into(), ..Default::default() }],
         experience: vec![Experience { title: "Software Engineer Intern".into(), company: "Acme".into(), ..Default::default() }],
         ..Default::default()
     }

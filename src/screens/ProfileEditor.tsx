@@ -20,6 +20,10 @@ export function ProfileEditor({ value: p, onChange, only }: { value: Profile; on
       {!only && <>
       <div className="row" style={{ gap: 12 }}>{field("name", "Name")}{field("email", "Email")}{field("phone", "Phone")}</div>
       <div className="row" style={{ gap: 12 }}>{field("headline", "Current title")}<div className="grow"><label className="label">Location</label><LocationField label="Location" value={p.location} onChange={(location) => set({ location })} /></div></div>
+      <div className="row" style={{ gap: 12 }}>
+        <div className="grow" style={{ flex: 3 }}><label className="label" htmlFor="p-address">Street address <span className="sub">(only for forms that ask)</span></label><input id="p-address" className="input" autoComplete="street-address" value={p.address ?? ""} onChange={(e) => set({ address: e.target.value })} /></div>
+        <div className="grow" style={{ flex: 1 }}><label className="label" htmlFor="p-postal">ZIP / postal code</label><input id="p-postal" className="input" autoComplete="postal-code" value={p.postal ?? ""} onChange={(e) => set({ postal: e.target.value })} /></div>
+      </div>
       <div>
         <label className="label" htmlFor="p-summary">Summary</label>
         <AutoTextarea id="p-summary" minRows={2} value={p.summary} onChange={(e) => set({ summary: e.target.value })} />

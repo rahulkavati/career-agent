@@ -58,6 +58,15 @@ async fn get(http: &reqwest::Client, method: reqwest::Method, url: &str, body: O
             tokio::time::sleep(std::time::Duration::from_millis(600 * 3u64.pow(attempt - 1))).await;
         }
         let mut req = http.request(method.clone(), url).header("Accept", "application/json");
+        // Workday's job pages answer a browser but refuse unknown clients (403) when reading one posting. Ask the
+        // way its own career site does: a browser's identity and language, from the posting's page.
+        if url.contains(".myworkdayjobs.com/") {
+            let page = url.replacen("/wday/cxs/", "/", 1);
+            req = req
+                .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .header("Referer", page);
+        }
         if let Some(b) = body {
             req = req.json(b);
         }
@@ -80,6 +89,15 @@ async fn get(http: &reqwest::Client, method: reqwest::Method, url: &str, body: O
         match status {
             304 => return Ok(Got::NotModified),
             404 | 410 => return Err(FetchError::NotFound),
+            // Workday answers a closed or withdrawn posting with 403/406 and an error code in JSON ("S22"), even to a
+            // browser. A block by its firewall is an HTML page instead, and stays an error.
+            403 | 406 if url.contains(".myworkdayjobs.com/") => {
+                let body = res.text().await.unwrap_or_default();
+                if body.contains("\"errorCode\"") {
+                    return Err(FetchError::NotFound);
+                }
+                return Err(FetchError::Other(format!("status {status}")));
+            }
             429 | 500..=599 => {
                 let wait = res.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0).min(20);
                 if wait > 0 {
@@ -189,6 +207,17 @@ pub async fn fetch_detail(http: &reqwest::Client, ats: &str, slug: &str, ext_id:
             let lists = v["lists"].as_array().into_iter().flatten().map(|l| format!("{}\n{}", s(&l["text"]), html_to_text(&s(&l["content"])))).collect::<Vec<_>>().join("\n");
             Ok(format!("{}\n{}\n{}", s(&v["descriptionPlain"]), lists, s(&v["additionalPlain"])))
         }
+        // No single-posting endpoint: the company's board feed holds every description; pick this one.
+        "ashby" => {
+            let v = get_json(http, &format!("https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true")).await?;
+            let j = v["jobs"].as_array().into_iter().flatten().find(|j| s(&j["id"]) == ext_id).ok_or(FetchError::NotFound)?;
+            Ok(if s(&j["descriptionPlain"]).is_empty() { html_to_text(&s(&j["descriptionHtml"])) } else { s(&j["descriptionPlain"]) })
+        }
+        "workable" => {
+            let v = get_json(http, &format!("https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true")).await?;
+            let j = v["jobs"].as_array().into_iter().flatten().find(|j| s(&j["shortcode"]).eq_ignore_ascii_case(ext_id)).ok_or(FetchError::NotFound)?;
+            Ok(html_to_text(&format!("{}\n{}\n{}", s(&j["description"]), s(&j["requirements"]), s(&j["benefits"]))))
+        }
         // A list of postings from many companies: read each posting from the company board it links to.
         "newgrad" => {
             let Some((ats, board)) = detect_opt(url) else { return Ok(String::new()) };
@@ -197,16 +226,38 @@ pub async fn fetch_detail(http: &reqwest::Client, ats: &str, slug: &str, ext_id:
                 "lever" => posting_id(url, r"lever\.co/[^/]+/([0-9a-f-]{36})"),
                 "smartrecruiters" => posting_id(url, r"smartrecruiters\.com/[^/]+/(\d+)"),
                 "workday" => Some(String::new()),
+                "ashby" => posting_id(url, r"ashbyhq\.com/[^/]+/([0-9a-f-]{36})"),
+                "workable" => posting_id(url, r"/j/([0-9A-Za-z]+)"),
                 _ => None,
             };
             match ext {
-                // Boards with no single-posting API (Ashby, Workable, company sites): judged on the title for now.
-                None => Ok(String::new()),
+                // Company career sites (Oracle, Apple, iCIMS, custom sites): read the posting page itself. Most
+                // carry the description as structured data (JobPosting); otherwise the page's own description.
+                None => page_description(http, url).await,
                 Some(ext) => Box::pin(fetch_detail(http, &ats, &board, &ext, url)).await,
             }
         }
         _ => Err(FetchError::Other("no detail endpoint".into())),
     }
+}
+
+/// The description from a posting's own page, for sites with no job feed.
+async fn page_description(http: &reqwest::Client, url: &str) -> std::result::Result<String, FetchError> {
+    let res = http.get(url)
+        .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")
+        .header("Accept", "text/html,application/xhtml+xml")
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .timeout(std::time::Duration::from_secs(20))
+        .send().await.map_err(|e| FetchError::Other(e.to_string()))?;
+    match res.status().as_u16() {
+        404 | 410 => return Err(FetchError::NotFound),
+        s if !(200..300).contains(&s) => return Err(FetchError::Other(format!("status {s}"))),
+        _ => {}
+    }
+    let html = res.text().await.map_err(|e| FetchError::Other(e.to_string()))?;
+    let d = crate::quick::parse_posting(&html, url).description;
+    // A meta tag of a sentence or two isn't a description; leave the job judged on its title.
+    Ok(if d.chars().count() >= 300 { d } else { String::new() })
 }
 
 fn posting_id(url: &str, re: &str) -> Option<String> {
@@ -301,7 +352,13 @@ pub fn parse_workday(v: &Value, host: &str, site: &str) -> Vec<RawJob> {
         let posted = s(&j["postedOn"]).to_lowercase();
         static DAYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+)\+?\s*days?").unwrap());
         let days = if posted.contains("today") { Some(0) } else if posted.contains("yesterday") { Some(1) } else { DAYS.captures(&posted).and_then(|c| c[1].parse::<i64>().ok()) };
-        let location = s(&j["locationsText"]);
+        let mut location = s(&j["locationsText"]);
+        // "2 Locations" says nowhere; the link names the first office ("/job/Bengaluru/…").
+        if location.is_empty() || crate::normalize::vague_location(&location) {
+            if let Some(l) = crate::normalize::location_from_url(&format!("https://{host}/{site}{path}")) {
+                location = l;
+            }
+        }
         Some(RawJob {
             ext_id: j["bulletFields"].as_array().and_then(|b| b.first()).map(s).filter(|x| !x.is_empty()).unwrap_or_else(|| path.clone()),
             title: s(&j["title"]),

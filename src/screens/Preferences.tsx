@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useApp } from "../lib/store";
-import { Chips, Icon, Switch, Tag } from "../components/ui";
+import { Chips, Collapsible, Icon, Switch, Tag } from "../components/ui";
 import { LocationPicker, RolePicker } from "../components/fields";
 import { WORK_AUTH, needsSponsor } from "../lib/visa";
 
@@ -9,9 +9,9 @@ const COUNTRIES = [["US", "United States"], ["CA", "Canada"], ["UK", "United Kin
 
 function Row({ label, desc, children }: { label: string; desc?: string; children: ReactNode }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "240px 1fr", gap: 24, padding: "16px 0", borderTop: "1px solid var(--line-soft)" }}>
+    <div className="pref-row">
       <div><div style={{ fontWeight: 600, fontSize: 13.5 }}>{label}</div>{desc && <div className="small sub" style={{ lineHeight: 1.45 }}>{desc}</div>}</div>
-      <div className="row wrap" style={{ gap: 8 }}>{children}</div>
+      <div className="row wrap" style={{ gap: 8, minWidth: 0 }}>{children}</div>
     </div>
   );
 }
@@ -31,7 +31,8 @@ export default function PreferencesView() {
         <div className="grow"><h1 className="h1">Preferences</h1><p className="sub" style={{ marginTop: 6 }}>What the agent looks for. Changes re-rank your jobs right away.</p></div>
         <Tag tone="green"><Icon name="check" size={11} stroke={2.4} />&nbsp;Saved automatically</Tag>
       </div>
-      <section className="card" style={{ padding: "0 22px" }}>
+      <section className="card pref-card">
+        <Collapsible id="prefs.roles" className="pref-fold" defaultOpen={true} title={<>Roles<span className="small sub pref-why">What you want to do, and at what level</span></>} summary={[p.roles.join(", ") || "No roles yet", p.levels.join(", ")].filter(Boolean).join(" · ")}>
         <Row label="Target roles" desc="Jobs are ranked by how closely their titles match these. Each role can have its own resume in Profile & resumes.">
           <div className="stack" style={{ gap: 8, alignItems: "flex-start", width: "100%" }}>
             <RolePicker values={p.roles} onChange={(roles) => set({ roles })} />
@@ -45,6 +46,10 @@ export default function PreferencesView() {
         <Row label="Level" desc="Roles above or below are ranked lower.">
           {LEVELS.map((l) => <Toggle key={l} on={p.levels.includes(l)} onClick={() => set({ levels: flip(p.levels, l) })}>{l}</Toggle>)}
         </Row>
+        </Collapsible>
+      </section>
+      <section className="card pref-card">
+        <Collapsible id="prefs.where" className="pref-fold" defaultOpen={true} title={<>Where you can work<span className="small sub pref-why">Places, remote work and visa needs</span></>} summary={[p.locations.slice(0, 3).join(", ") || "Any location", p.remoteOk ? "remote OK" : "no remote", WORK_AUTH.find(([v]) => v === p.workAuth)?.[1]].filter(Boolean).join(" · ")}>
         <Row label="Remote" desc="Remote jobs limited to other countries are hidden.">
           <Toggle on={p.remoteOk} onClick={() => set({ remoteOk: !p.remoteOk })}><Icon name="globe" size={13} />Include remote jobs</Toggle>
           <label className="row small" style={{ gap: 8, marginLeft: 8 }}>Can work in
@@ -70,6 +75,10 @@ export default function PreferencesView() {
         <Row label="Locations" desc="Cities you would work in.">
           <LocationPicker values={p.locations} onChange={(locations) => set({ locations })} />
         </Row>
+        </Collapsible>
+      </section>
+      <section className="card pref-card">
+        <Collapsible id="prefs.pay" className="pref-fold" defaultOpen={false} title={<>Pay<span className="small sub pref-why">Used to rank jobs; nothing is hidden unless you turn it on</span></>} summary={[p.minPay ? `$${p.minPay.toLocaleString()}+ per year` : "Any pay", p.hideNoPay ? "hiding jobs without pay" : "jobs without pay shown"].join(" · ")}>
         <Row label="Minimum pay" desc="Jobs below this are ranked lower. Jobs without pay follow the setting further down.">
           <div className="row" style={{ gap: 8 }}>
             <span className="sub">$</span>
@@ -77,6 +86,13 @@ export default function PreferencesView() {
             <span className="small sub">per year</span>
           </div>
         </Row>
+        <Row label="Pay not listed" desc="Many postings leave pay out; in some states they must include it.">
+          <div className="row" style={{ gap: 10 }}><Switch label="Hide jobs without pay" on={p.hideNoPay} onChange={(hideNoPay) => set({ hideNoPay })} /><span className="small">Hide jobs that don't list pay</span></div>
+        </Row>
+        </Collapsible>
+      </section>
+      <section className="card pref-card">
+        <Collapsible id="prefs.list" className="pref-fold" defaultOpen={false} title={<>Your list<span className="small sub pref-why">Which jobs make it into For you</span></>} summary={[p.maxAgeDays ? `posted in the last ${p.maxAgeDays} days` : "any posting date", `match ${p.minMatch || 50}+`, p.exclude.length ? `skipping ${p.exclude.length} ${p.exclude.length === 1 ? "word" : "words"}` : ""].filter(Boolean).join(" · ")}>
         <Row label="How recent" desc="Only show jobs posted within this time. Changing it re-ranks your list right away; older postings come back if you widen it.">
           <div className="seg" role="radiogroup" aria-label="How recent">
             {([[3, "3 days"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [null, "Any time"]] as const).map(([v, l]) => (
@@ -91,12 +107,10 @@ export default function PreferencesView() {
             ))}
           </div>
         </Row>
-        <Row label="Pay not listed" desc="Many postings leave pay out; in some states they must include it.">
-          <div className="row" style={{ gap: 10 }}><Switch label="Hide jobs without pay" on={p.hideNoPay} onChange={(hideNoPay) => set({ hideNoPay })} /><span className="small">Hide jobs that don't list pay</span></div>
-        </Row>
         <Row label="Skip jobs that mention" desc="Any job with these words is hidden.">
           <Chips label="Add an exclusion" values={p.exclude} onChange={(exclude) => set({ exclude })} placeholder="e.g. clearance" />
         </Row>
+        </Collapsible>
       </section>
     </div>
   );

@@ -1,3 +1,4 @@
+import { matchesSearch } from "./search";
 // Browser-only stand-in for the Rust backend. Used by `npm run dev` outside Tauri and for UI review.
 // api.ts loads it lazily, only when not running inside Tauri.
 import { mockEmit } from "./api";
@@ -74,15 +75,15 @@ export function mock<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
     case "get_profile": return r(profile);
     case "ats_master": return r({ score: 74, wordCount: 540, issues: [{ severity: "fix", title: "Looks like a multi-column layout", detail: "Many parsers read columns out of order. Use a single-column template." }, { severity: "improve", title: "Mixed date formats", detail: "Use one format everywhere, such as Mar 2023 – Present." }, { severity: "optional", title: "No summary at the top", detail: "A two-line summary helps recruiters and keyword matching." }] });
     case "list_answers": return r([]);
-    case "companies_list": return r([{ id: 1, name: "Northbeam", ats: "greenhouse", slug: "northbeam", enabled: true, status: "ok", lastChecked: now() }, { id: 2, name: "Harbor", ats: "lever", slug: "harbor", enabled: true, status: "ok", lastChecked: now() }]);
+    case "companies_list": return r([{ id: 1, name: "Northbeam", ats: "greenhouse", slug: "northbeam", enabled: true, status: "ok", lastChecked: now() }, { id: 2, name: "Harbor", ats: "lever", slug: "harbor", enabled: true, status: "ok", lastChecked: now() }, ...bigCompanies]);
     case "company_add": return r({ id: 3, name: "New company", ats: "ashby", slug: "new", enabled: true, status: "unchecked", lastChecked: null });
     case "search_start": settings = { ...settings, prefs: a.prefs as Settings["prefs"] }; simulateSearch(); return r({ scanId: 1, running: true, phase: "checking", current: "", companiesTotal: 76, companiesChecked: 0, jobsFound: 0, newJobs: 0, matched: 0, strong: 0, discovered: 0, message: "Starting your search", startedAt: now(), finishedAt: null, error: null, recent: [] }, 400);
     case "scan_now": simulateSearch(); return r({ scanId: 1, running: true, phase: "checking", current: "Ramp", companiesTotal: 41, companiesChecked: 17, jobsFound: 2310, newJobs: 64, matched: 0, strong: 0, discovered: 0, message: "Checking company career pages", startedAt: now(), finishedAt: null, error: null,
       recent: [{ company: "Ramp", source: "ashby", found: 118, new: 6, status: "ok" }, { company: "Hacker News: Who is hiring", source: "hn", found: 412, new: 37, status: "ok" }, { company: "Figma", source: "greenhouse", found: 161, new: 3, status: "ok" }, { company: "Acme", source: "lever", found: 0, new: 0, status: "not_found" }] });
     case "scan_status": return r({ current: null, lastFinished: now(), nextScan: new Date(Date.now() + 3 * 3600e3).toISOString() });
     case "jobs_list": {
-      const tab = (a.query as { tab: string }).tab;
-      return r(jobs.filter((j) => (tab === "new" ? j.state === "new" : j.state === tab)));
+      const { tab, search } = a.query as { tab: string; search?: string | null };
+      return r(jobs.filter((j) => (tab === "new" ? j.state === "new" : j.state === tab) && matchesSearch(j, search)));
     }
     case "job_get": case "job_rank": return r(jobs.find((j) => j.id === a.id) ?? jobs[0]);
     case "job_set_state": { const j = jobs.find((j) => j.id === a.id); if (j) { j.state = a.state as string; if (a.state === "applied") { j.appStatus = "applied"; j.canUndo = true; mockUndo.add(j.id); mockToday++; } } return r(null, 50); }
@@ -90,7 +91,7 @@ export function mock<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
     case "applied_undo": { const j = jobs.find((x) => x.id === a.jobId); if (!j || !mockUndo.has(j.id)) return Promise.reject("There's nothing to undo for this job."); j.appStatus = null; j.canUndo = false; j.state = "saved"; mockUndo.delete(j.id); mockToday--; if (mockApply.run?.jobId === j.id) { mockApply.run = { ...mockApply.run, status: "review" }; mockEmit("apply-run", mockApply.run); } return r(null, 150); }
     case "applied_counts": return r({ today: mockToday, week: mockToday + 9 }, 30);
     case "google_session": return r(gmail.connected, 80);
-    case "google_accounts": case "google_note_page": return r(gmail.connected ? [{ email: "rahul@example.com" }] : [], 120);
+    case "google_accounts": case "google_note_page": return r(gmail.connected ? [{ email: "alex@example.com" }] : [], 120);
     case "dashboard": return r(mockDashboard(a.range as string, a.source as string), 180);
     case "today": return r({ strong: jobs.slice(0, 4), strongCount: 4, pipeline: { saved: 3, applied: 5, interviewing: 1, offers: 0 }, needsApproval: [], lastScan: { scanId: 1, running: false, companiesTotal: 39, companiesChecked: 39, jobsFound: 1284, newJobs: 46, matched: 120, strong: 4, message: "", startedAt: now(), finishedAt: now(), error: null }, jobsTracked: 1284 });
     case "resumes_list": return r(resumes);
@@ -111,13 +112,17 @@ export function mock<T>(cmd: string, a: Record<string, unknown>): Promise<T> {
     case "application_add": mockApps.unshift({ ...mockApps[0], id: "new" + Date.now(), jobId: "manual:" + Date.now(), company: String(a.company), title: String(a.title), status: String(a.status || "applied"), source: "manual", stageAt: now(), updatedAt: now(), lastEvent: "Applied", lastEventAt: now(), emails: 0 }); return r(null);
     case "application_note": return r(null);
     case "application_set": { const x = mockApps.find((m) => m.jobId === a.jobId); if (x) { x.status = String(a.status); x.stageAt = now(); } return r(null); }
-    case "gmail_status": return r({ clientSet: gmail.clientSet, connected: gmail.connected, email: gmail.connected ? "rahul@example.com" : "", lastSync: gmail.connected ? now() : null, unclear: settings.gmail.unclear, held: gmail.connected ? held.length : 0, read: gmail.connected ? 64 : 0 });
-    case "gmail_set_client": gmail.clientSet = true; return r(null, 300);
-    case "gmail_connect": gmail.connected = true; return r("rahul@example.com", 1200);
+    case "gmail_status": return r({ state: gmail.connected ? (gmail.reconnect ? "reconnect" : "on") : "off", client: "built-in", unverified: true, connecting: false, email: gmail.connected ? "alex@example.com" : "", lastSync: gmail.connected ? now() : null, unclear: settings.gmail.unclear, held: gmail.connected ? held.length : 0, read: gmail.connected ? 64 : 0 });
+    case "apply_rebind": return r(null, 100);
+    case "quick_add": return r({ jobId: "job-1", company: "Inferact", title: "Member of Technical Staff", url: String(a.url ?? ""), existing: false, status: null }, 900);
+    case "quick_open": case "bubble_show": case "bubble_expand": return r(null, 50);
+    case "browser_tabs": return r([{ browser: "Brave", url: "https://jobs.ashbyhq.com/inferact/cd7571a3", title: "Member of Technical Staff @ Inferact", front: false }], 300);
+    case "gmail_set_client": case "gmail_clear_client": case "gmail_cancel": return r(null, 200);
+    case "gmail_connect": gmail.connected = true; gmail.reconnect = false; return r("alex@example.com", 2500);
     case "gmail_disconnect": gmail.connected = false; return r(null);
     case "gmail_sync": return r({ checked: 12, updated: 3, added: 1, held: held.length, ignored: 4 }, 1400);
     case "emails_held": return r(gmail.connected ? held : []);
-    case "email_get": return r({ id: a.id, fromName: "Acme Talent", fromAddr: "talent@acme.com", subject: "Following up", body: "Hi Rahul,\n\nThanks again for your time. There's an update on your application, could you log in to the portal to view it?\n\nBest,\nAcme Talent", receivedAt: now(), threadId: "t" });
+    case "email_get": return r({ id: a.id, fromName: "Acme Talent", fromAddr: "talent@acme.com", subject: "Following up", body: "Hi Alex,\n\nThanks again for your time. There's an update on your application, could you log in to the portal to view it?\n\nBest,\nAcme Talent", receivedAt: now(), threadId: "t" });
     case "email_decide": held = held.filter((h) => h.id !== a.id); return r(null, 300);
     case "email_ask_ai": { const n = (a.ids as string[]).length; held = held.filter((h) => !(a.ids as string[]).includes(h.id)); return r(n, 1500); }
     case "resume_create": { const row: ResumeRow = { id: `v${resumes.length}`, name: a.name as string, kind: "version", jobId: null, template: a.template as string, content: JSON.stringify(profile), changes: "[]", atsScore: 90, status: "approved", createdAt: now(), updatedAt: now() }; resumes.push(row); return r(row); }
@@ -227,7 +232,7 @@ function mockFillState() {
 
 // ---------- tracker and Gmail sample data ----------
 const daysAgo = (d: number) => new Date(Date.now() - d * 864e5).toISOString();
-const gmail = { clientSet: false, connected: false };
+const gmail = { connected: false, reconnect: false };
 const mkApp = (i: number, company: string, title: string, status: string, stage: number, applied: number, lastEvent: string, source = "app", emails = 0) => ({
   id: "a" + i, jobId: "j" + i, status, resumeId: null, notes: "", createdAt: daysAgo(applied), updatedAt: daysAgo(stage), title, company, url: "https://example.com",
   location: i % 2 ? "Remote - US" : "San Francisco, CA", stageAt: daysAgo(stage), source, lastEvent, lastEventAt: daysAgo(stage), emails,
@@ -242,6 +247,16 @@ const mockApps = [
   mkApp(7, "Datadog", "Software Engineer - Early Career", "applied", 2, 2, "Applied", "manual", 0),
   mkApp(8, "Scale AI", "Machine Learning Engineer", "interviewing", 6, 20, "Interview invite", "email", 2),
 ];
+// ?demo=app&big=1: large record sets with long names, for layout testing (hundreds of applications and companies).
+const BIG = demo.get("big") === "1";
+const LONG = ["International Business Machines Corporation of North America", "Ministry of Very Long Company Names and Subsidiaries", "Acme"];
+if (BIG) {
+  const st = ["applied", "assessment", "interviewing", "offer", "rejected", "withdrawn"];
+  for (let i = 0; i < 240; i++) mockApps.push(mkApp(100 + i, i % 7 === 0 ? LONG[i % 3] : `Company ${i}`, i % 5 === 0 ? "Senior Staff Principal Software Engineer, Distributed Systems and Infrastructure Platform" : "Software Engineer", st[i % st.length], i % 30, 30 + (i % 40), i % 3 ? "Applied" : "Interview invite", "app", i % 4));
+  for (let i = 0; i < 40; i++) jobs.push({ ...jobs[i % jobs.length], id: `mock:big${i}`, company: i % 4 === 0 ? LONG[i % 3] : `Company ${i}`, title: i % 3 === 0 ? "Senior Staff Principal Software Engineer, Distributed Systems and Infrastructure Platform" : jobs[i % jobs.length].title });
+}
+const bigCompanies = BIG ? Array.from({ length: 300 }, (_, i) => ({ id: 1000 + i, name: i % 9 === 0 ? LONG[i % 3] : `Company ${i}`, ats: "greenhouse", slug: `c${i}`, enabled: i % 5 !== 0, status: i % 13 === 0 ? "not_found" : "ok", lastChecked: now() })) : [];
+
 const mockEvents = (id: string) => {
   const a = mockApps.find((m) => m.id === id) ?? mockApps[0];
   const ev = [{ id: 1, at: a.createdAt, kind: "applied", title: "Applied", detail: "With resume “Backend – Jake template”", emailId: null, source: "app" },
@@ -253,8 +268,8 @@ const mockEvents = (id: string) => {
   return ev.reverse();
 };
 let held = [
-  { id: "h1", fromName: "Acme Talent", fromAddr: "no-reply@greenhouse.io", subject: "Acme update", snippet: "There's an update on your application. Log in to view it.", receivedAt: daysAgo(0), kind: null, company: "Acme", role: null, aiNote: null },
-  { id: "h2", fromName: "Priya (Recruiter)", fromAddr: "priya@harbor.dev", subject: "Quick chat?", snippet: "Hi Rahul, saw your application for Backend Engineer, are you free this week to talk?", receivedAt: daysAgo(1), kind: null, company: null, role: null, aiNote: null },
+  { id: "h1", fromName: "Acme Talent", fromAddr: "no-reply@greenhouse.io", subject: "Acme update", snippet: "There's an update on your application. Log in to view it.", receivedAt: daysAgo(0), kind: null, company: "Acme", role: null, aiNote: null, holdReason: null, choices: [] },
+  { id: "h2", fromName: "Priya (Recruiter)", fromAddr: "priya@harbor.dev", subject: "Quick chat?", snippet: "Hi Alex, saw your application for Backend Engineer, are you free this week to talk?", receivedAt: daysAgo(1), kind: null, company: null, role: null, aiNote: null, holdReason: null, choices: [] },
 ];
 
 /** Plays a search in the browser preview, step by step. */
@@ -272,3 +287,4 @@ function simulateSearch() {
   let cur: ScanProgress = { scanId: 1, running: true, phase: "checking", current: "", companiesTotal: 76, companiesChecked: 0, jobsFound: 0, newJobs: 0, matched: 0, strong: 0, discovered: 0, message: "", startedAt: now(), finishedAt: null, error: null, recent: [] };
   for (const [t, patch] of steps) setTimeout(() => { cur = { ...cur, ...patch, newJobs: Math.round((patch.jobsFound ?? cur.jobsFound) / 9) }; mockEmit("scan-progress", cur); }, t);
 }
+

@@ -1,0 +1,37 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>My Information</title></head>
+<body>
+<!-- Synthetic page shaped like Workday's My Information step: choosing the Country rebuilds the Address and Phone
+     sections with new, empty boxes. Test data only. -->
+<h2>My Information</h2>
+<div data-automation-id="formField-country"><label for="country">Country<abbr title="required">*</abbr></label>
+  <select id="country" aria-required="true"><option value="">Select One</option><option>Canada</option><option>United States of America</option></select></div>
+<div data-automation-id="formField-legalNameSection_firstName"><label for="fn">First Name<abbr>*</abbr></label><input id="fn" type="text"></div>
+<div id="dependent"></div>
+<script>
+let draws = 0;
+function draw() {
+  draws++;
+  const states = ['Arizona', 'California', 'Nevada'].map((s) => `<option>${s}</option>`).join('');
+  document.getElementById('dependent').innerHTML = `
+    <h3>Address</h3>
+    <div><label for="a1-${draws}">Address Line 1</label><input id="a1-${draws}" type="text"></div>
+    <div><label for="city-${draws}">City</label><input id="city-${draws}" type="text"></div>
+    <div><label for="st-${draws}">State</label><select id="st-${draws}"><option value="">Select One</option>${states}</select></div>
+    <div><label for="zip-${draws}">Postal Code</label><input id="zip-${draws}" type="text"></div>
+    ${document.getElementById('country').value ? `<div><label for="em-${draws}">Email Address<abbr>*</abbr></label><input id="em-${draws}" type="text" aria-required="true"></div>` : ''}
+    <h3>Phone</h3>
+    <div><label for="dev-${draws}">Phone Device Type<abbr>*</abbr></label><select id="dev-${draws}" aria-required="true"><option value="">Select One</option><option>Landline</option><option>Cell Phone</option></select></div>
+    <div><label for="cc-${draws}">Country Phone Code<abbr title="required">*</abbr></label><input id="cc-${draws}" type="text" value="United States of America (+1)" aria-required="true"></div>
+    <div><label for="ph-${draws}">Phone Number<abbr>*</abbr></label><input id="ph-${draws}" type="text" aria-required="true"></div>
+    <div><label for="ext-${draws}">Phone Extension</label><input id="ext-${draws}" type="text"></div>`;
+}
+draw();
+// Choosing a State clears City a moment later (some tenants re-validate the address).
+document.addEventListener('change', (e) => { if (/^st-/.test(e.target.id)) setTimeout(() => { const c = document.querySelector('[id^=city-]'); if (c) c.value = ''; }, 200); });
+// Rebuilt a moment after the country changes, like Workday.
+document.getElementById('country').addEventListener('change', () => setTimeout(draw, 250));
+window.__state = () => Object.fromEntries([...document.querySelectorAll('#dependent input, #dependent select')].map((e) => [document.querySelector(`label[for="${e.id}"]`).firstChild.textContent.trim(), e.value]));
+window.__draws = () => draws;
+</script>
+</body></html>

@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Apply</title><style>.none{display:none}</style></head><body>
+<h1>AI Engineer (Entry Level)</h1>
+<!-- Shaped like a JazzHR (applytojob.com) application form. Test data only. -->
+<form id="form_submit_new_resume">
+ <div class="job-form-fields">
+  <div class="form-group"><label for="fn" class="control-label">First Name<i class="asterisk">*</i></label><input type="text" id="fn" class="form-control"></div>
+  <div class="form-group"><label for="ln" class="control-label">Last Name<i class="asterisk">*</i></label><input type="text" id="ln" class="form-control"></div>
+  <div class="form-group"><label for="em" class="control-label">Email Address<i class="asterisk">*</i></label><input type="email" id="em" class="form-control"></div>
+  <div class="form-group"><label for="ph" class="control-label">Phone<i class="asterisk">*</i></label><input type="tel" id="ph" class="form-control"></div>
+  <div class="form-group"><label for="ad" class="control-label">Address<i class="asterisk">*</i></label>
+   <div class="resumator-input"><input type="text" id="ad" class="form-control" placeholder="Address">
+    <div class="row"><div class="col"><input type="text" id="city" class="form-control" placeholder="City"></div>
+     <div class="col"><input type="text" id="state" class="form-control" placeholder="State/Province"></div>
+     <div class="col"><input type="text" id="postal" class="form-control" placeholder="Postal"></div></div></div></div>
+  <div id="resumator-resume" class="form-group"><label for="rv" class="control-label">Resume<i class="asterisk">*</i></label>
+   <div><a id="choose-upload" href="#">Attach resume</a> or <a href="#">Paste resume</a></div>
+   <div id="upwrap" class="none"><input type="file" id="rv"></div>
+   <div class="none"><textarea id="paste" class="form-control"></textarea></div></div>
+  <div class="form-group"><label for="li" class="control-label">LinkedIn Profile URL:<i class="asterisk">*</i></label><input type="text" id="li" class="form-control"></div>
+  <div class="form-group"><label for="q1" class="control-label">What is your current work visa status?<i class="asterisk">*</i></label><input type="text" id="q1" class="form-control"></div>
+  <div class="form-group"><a href="#" id="resumator-submit-resume" class="btn">Submit Application</a></div>
+ </div>
+</form>
+<script>document.getElementById('choose-upload').addEventListener('click', (e) => { e.preventDefault(); document.getElementById('upwrap').classList.remove('none'); });</script>
+</body></html>

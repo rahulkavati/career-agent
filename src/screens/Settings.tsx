@@ -3,29 +3,33 @@ import { api, errorText, type Activity, type AiProvider, type DataStats } from "
 import { useApp } from "../lib/store";
 import { ProviderConnect, type Connection } from "../components/ProviderConnect";
 import { ago, tokens } from "../lib/format";
-import { pickSavePath, reveal } from "../lib/native";
-import { Icon } from "../components/ui";
+import { isMac, pickSavePath, reveal } from "../lib/native";
+import { Icon, Switch } from "../components/ui";
 import { RulesFields } from "./Setup";
 import { AppearanceSection } from "../components/Appearance";
+import { useSectionScroll } from "../lib/scroll";
 
 const SECTIONS = [["appearance", "Appearance"], ["ai", "AI provider"], ["apply", "Auto-apply"], ["agent", "Search"], ["data", "Data and privacy"]] as const;
 type Section = (typeof SECTIONS)[number][0];
 
 export default function SettingsView() {
   const [s, setS] = useState<Section>("appearance");
+  // Each section opens at its top, not wherever the previous section was scrolled to.
+  const body = useSectionScroll<HTMLDivElement>(s);
   return (
     <div className="page enter" style={{ maxWidth: 1080 }}>
       <h1 className="h1" style={{ marginBottom: 20 }}>Settings</h1>
-      <div className="row" style={{ alignItems: "flex-start", gap: 32 }}>
-        <nav className="stack" style={{ width: 190, flexShrink: 0, gap: 2, position: "sticky", top: 0 }} aria-label="Settings sections">
+      <div className="settings-layout">
+        <nav className="stack settings-nav" aria-label="Settings sections">
           {SECTIONS.map(([k, l]) => <button key={k} className="nav" aria-current={s === k ? "page" : undefined} onClick={() => setS(k)}>{l}</button>)}
         </nav>
-        <div className="stack grow" style={{ gap: 22, maxWidth: 720 }} key={s}>
+        <div className="stack grow settings-body" style={{ gap: 22, maxWidth: 720, minWidth: 0 }} key={s} ref={body}>
           {s === "ai" && <AiSection />}
           {s === "apply" && <ApplySection />}
           {s === "appearance" && <AppearanceSection />}
           {s === "agent" && <><Head title="Search" why="How job searches run." /><RulesFields /></>}
           {s === "data" && <DataSection />}
+          {s === "data" && <p className="small sub settings-about">Career Agent 0.1.0 · created by Rahul Kavati · open source under the Apache License 2.0 · github.com/rahulkavati/career-agent</p>}
         </div>
       </div>
     </div>
@@ -133,6 +137,13 @@ function ApplySection() {
   return (
     <>
       <Head title="Auto-apply" why="How Career Agent fills employer application forms. It never presses Submit: you do." />
+      <section className="card card-pad row" style={{ gap: 12, alignItems: "center" }}>
+        <div className="grow">
+          <h3 className="h2" style={{ fontSize: 14 }}>Floating button</h3>
+          <p className="small sub" style={{ marginTop: 4 }}>A small Career Agent button that stays on top of other windows. Drop or paste any job link on it, or pick the page open in your browser, and Career Agent adds the job and starts applying. Shortcut: {isMac ? "⌘⇧J" : "Ctrl+Shift+J"} (in a browser, it applies to the page you're on).</p>
+        </div>
+        <Switch on={!settings?.ui?.hideBubble} label="Show the floating button" onChange={(on) => { void api.bubbleShow(on).then(() => update((s) => ({ ...s, ui: { ...s.ui, hideBubble: !on } }))); }} />
+      </section>
       <section className="card card-pad stack" style={{ gap: 12 }}>
         <div><h3 className="h2" style={{ fontSize: 14 }}>Questions the rules can't fill</h3><p className="small sub" style={{ marginTop: 4 }}>Your profile, saved answers and resume fill everything they can, on this computer. What's left is usually open questions like “Why do you want to work here?”.</p></div>
         <div className="stack" role="radiogroup" aria-label="Questions the rules can't fill" style={{ gap: 8 }}>

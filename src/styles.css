@@ -388,7 +388,6 @@ button.group-row:hover { background: var(--sunken); }
 
 /* Profile page */
 .profile-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 28px; align-items: start; }
-@media (max-width: 1100px) { .profile-grid { grid-template-columns: 1fr; } .id-card { position: static !important; } }
 .id-card { position: sticky; top: 0; display: flex; flex-direction: column; gap: 16px; }
 .ring { position: relative; width: 96px; height: 96px; }
 .ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
@@ -548,7 +547,6 @@ button.group-row:hover { background: var(--sunken); }
 :root[data-theme="dark"] .tracker { --c-blue: #6ea0ff; --c-yellow: #f0c94a; --c-green: #5cc98a; --c-gray: #8f8a83; }
 .t-blue { --tone: var(--c-blue); } .t-yellow { --tone: var(--c-yellow); } .t-orange { --tone: var(--c-orange); } .t-green { --tone: var(--c-green); } .t-gray { --tone: var(--c-gray); }
 .tk-stats { display: grid; grid-template-columns: repeat(4, minmax(110px, 160px)) 1fr; gap: 10px; align-items: stretch; margin-bottom: 18px; }
-@media (max-width: 1100px) { .tk-stats { grid-template-columns: repeat(4, 1fr); } .tk-pipe { grid-column: 1 / -1; } }
 .tk-stat { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); }
 .tk-stat-v { font-size: 26px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
 .tk-stat-n { font-size: 11.5px; color: var(--faint); margin-top: 2px; }
@@ -730,7 +728,6 @@ button.group-row:hover { background: var(--sunken); }
 button.goal-pill { border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
 .goal-pill b { font-weight: 750; }
 .goal-sep { width: 1px; height: 11px; background: currentColor; opacity: .35; margin: 0 2px; }
-@media (max-width: 1100px) { .dash-tiles { grid-template-columns: repeat(2, 1fr); } .dash-grid { grid-template-columns: 1fr; } }
 .acct-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
 .acct-card.on { border-color: color-mix(in srgb, var(--green) 35%, transparent); }
 .acct-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -748,3 +745,187 @@ button.goal-pill { border: 0; cursor: pointer; font: inherit; font-size: 12px; f
 .ai-btn { background: color-mix(in srgb, var(--blue) 14%, var(--surface)); color: var(--blue); border-color: color-mix(in srgb, var(--blue) 30%, transparent); font-weight: 600; }
 
 .sort-seg { margin-left: auto; flex-shrink: 0; }
+
+/* Gmail permission */
+.gm-promise { list-style: none; padding: 0; margin: 10px 0 14px; display: grid; gap: 9px; }
+.gm-promise li { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.gm-promise li svg { flex-shrink: 0; margin-top: 2px; color: var(--green, #1f9d55); }
+.gm-promise b { color: var(--text); font-weight: 600; }
+.gm-pick { margin: 0 0 12px; }
+.gm-cta { width: 100%; justify-content: center; }
+.gm-steps { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; color: var(--text-2); }
+.gm-wait { border-color: var(--accent, #f2622a); }
+.gm-adv summary { cursor: pointer; color: var(--text-2); }
+.gm-adv summary:hover { color: var(--text); }
+
+/* Floating quick-apply button (its own small, transparent, always-on-top window) */
+html.bubble-root, html.bubble-root body, html.bubble-root #root { background: transparent !important; overflow: hidden; height: 100%; }
+/* The floating button. Its window is only a few pixels bigger than the button, so a soft drop shadow gets cut off at
+   the window edge and shows as a grey square: no blurred shadows here, only crisp rings. */
+.bubble { position: fixed; inset: 6px; width: 44px; height: 44px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+  display: grid; place-items: center; background: var(--brand, var(--primary)); color: var(--on-primary, #fff);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); transition: transform .15s ease; -webkit-font-smoothing: antialiased; }
+.bubble:hover { transform: scale(1.06); }
+.bubble:active { transform: scale(.97); }
+.bubble:focus-visible { outline: 2px solid var(--brand, var(--primary)); outline-offset: 2px; }
+.bubble.over { transform: scale(1.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18), 0 0 0 3px color-mix(in srgb, var(--brand, var(--primary)) 35%, transparent); }
+.bubble .brand-mark { background: transparent !important; color: inherit; border-radius: 50% !important; }
+.bubble-count { position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--surface); color: var(--text);
+  font-size: 10px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 0 0 1.5px var(--brand, var(--primary)); font-variant-numeric: tabular-nums; }
+.bubble-panel { position: fixed; inset: 6px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: hidden; }
+.bubble-panel.over { border-color: var(--brand, var(--primary)); box-shadow: inset 0 0 0 1px var(--brand, var(--primary)); }
+.bubble-foot { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line-soft, var(--line)); padding-top: 8px; margin-top: -2px; }
+.bubble-head { display: flex; align-items: center; gap: 8px; cursor: grab; user-select: none; }
+.bubble-head b { font-size: 13.5px; }
+.bubble-form { display: grid; gap: 8px; }
+.bubble-form .input { height: 34px; }
+.bubble-tabs { display: grid; gap: 4px; min-height: 0; overflow: auto; }
+.bubble-tab { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; color: var(--text); }
+.bubble-tab:hover { background: var(--active); }
+.bubble-tab.front { border-color: var(--brand, var(--primary)); }
+.bubble-tab > span { display: grid; min-width: 0; }
+.bubble-tab b { font-size: 12.5px; font-weight: 600; }
+.bubble-status { margin-top: auto; line-height: 1.45; min-height: 32px; }
+.bubble-status .spinner { vertical-align: -2px; margin-right: 4px; }
+
+/* ================= Layout architecture: scroll ownership and container-aware layouts =================
+   The window never scrolls (html/body hidden). Each screen has one scroll owner: main.pane for page screens, the
+   results pane on Jobs, the board columns on Applications. Layouts respond to the width the screen actually gets
+   (the "main" container), not the window, so collapsing the sidebar or a details drawer is accounted for. */
+main.main { container: main / inline-size; min-height: 0; }
+.pane { overscroll-behavior: contain; }
+.page { min-width: 0; }
+@container main (max-width: 900px) { .page { padding: 24px 28px 40px; } }
+
+/* Collapsible sections */
+.fold + .fold { margin-top: 6px; }
+.fold-head { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.fold-toggle { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; border: 0; background: none; padding: 6px 6px; margin-left: -6px; font: inherit; color: inherit; cursor: pointer; text-align: left; border-radius: 8px; }
+.fold-toggle:hover { background: var(--hover); }
+.fold-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.fold-chev { display: flex; color: var(--muted); transform: rotate(-90deg); transition: transform .15s var(--ease); flex-shrink: 0; }
+.fold.open .fold-chev { transform: none; }
+.fold-title { font-weight: 650; font-size: 15px; white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; }
+.fold-summary { flex: 1; min-width: 0; }
+.fold-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.fold-body { padding-top: 6px; }
+.fold-body[hidden] { display: none; }
+
+/* Companies */
+.co-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+.co-card { overflow: clip; min-width: 0; container: cotable / inline-size; }
+.co-toolbar { padding: 14px 16px; gap: 8px; border-bottom: 1px solid var(--line-soft); position: sticky; top: 0; z-index: 2; background: var(--surface); }
+.co-search { position: relative; flex: 0 1 220px; min-width: 140px; }
+.co-search > span { position: absolute; left: 10px; color: var(--muted); display: flex; }
+.co-search .input { padding-left: 30px; height: 32px; }
+.co-table td:first-child { width: 100%; max-width: 0; }
+.co-name { display: flex; flex-direction: column; min-width: 0; }
+.co-meta { display: none; }
+.co-table .co-watch { text-align: right; padding-right: 18px; width: 1%; white-space: nowrap; }
+.co-aside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.co-add-btn { display: none; }
+@container main (max-width: 900px) {
+  .co-layout { grid-template-columns: minmax(0, 1fr); }
+  .co-aside { display: none; }
+  .co-add-btn { display: inline-flex; }
+}
+@container cotable (max-width: 600px) { .co-opt { display: none; } .co-meta { display: block; } }
+.sheet:focus { outline: none; }
+.modal-back { overscroll-behavior: contain; }
+
+/* Applications: a compact summary, then the board takes the rest of the screen and scrolls inside its columns. */
+.tracker { min-height: 100%; display: flex; flex-direction: column; padding-bottom: 24px; }
+.tracker > .page-head { margin-bottom: 16px; }
+.tk-stats { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin-bottom: 14px; }
+.tk-stats .tk-stat { padding: 8px 14px; border-radius: 12px; display: grid; grid-template-columns: auto auto; column-gap: 8px; align-items: baseline; align-content: center; }
+.tk-stats .tk-stat-v { font-size: 20px; grid-row: span 2; }
+.tk-stats .tk-stat-n { margin-top: 0; }
+.tk-stats .tk-pipe { flex: 1 1 240px; min-height: 0; padding: 5px; }
+.tk-needs { margin-bottom: 12px; }
+.tk-needs .fold-title { font-size: 14px; }
+.tk-work { flex: 1 1 0; min-height: 300px; display: flex; flex-direction: column; }
+.tk-toolbar { gap: 8px; margin: 4px 0 10px; }
+.tk-board-wrap { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+.tk-board { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(220px, 1fr); gap: 10px; align-items: stretch; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding-bottom: 6px; }
+.tk-board:focus { outline: none; }
+.tk-col { display: flex; flex-direction: column; min-height: 0; scroll-snap-align: start; }
+.tk-col-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.tk-nav { position: absolute; top: 6px; z-index: 2; width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); display: grid; place-items: center; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+.tk-nav.l { left: -6px; } .tk-nav.r { right: -6px; }
+.tk-nav:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tk-list { overflow-y: auto; flex: 1 1 0; min-height: 0; align-self: stretch; }
+@container main (max-width: 760px) { .tk-row-status { width: 110px; } .tk-row-when { width: 70px; } }
+
+/* Today: actionable lists first, bounded previews, layout follows the width the screen gets. */
+.dash .bars { height: 130px; }
+.dash-more { margin-top: 8px; }
+button.dash-more { display: block; }
+.dash-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.feed li button { padding: 7px 6px; }
+@container main (max-width: 900px) {
+  .dash-tiles { gap: 10px; margin-bottom: 14px; }
+  .dash-tile { padding: 12px 14px; }
+  .dash-tile .v { font-size: 26px; }
+}
+@container main (max-width: 720px) {
+  .dash-tiles { grid-template-columns: repeat(2, 1fr); }
+  .dash-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@container main (max-width: 900px) { .dash-src .seg-label { display: none; } .dash-src button { padding: 0 10px; } }
+
+/* Settings: section list beside the section; the list stays in view while the section scrolls. */
+.settings-layout { display: flex; align-items: flex-start; gap: 32px; }
+.settings-nav { width: 190px; flex-shrink: 0; gap: 2px; position: sticky; top: 0; }
+@container main (max-width: 760px) {
+  .settings-layout { flex-direction: column; gap: 16px; }
+  .settings-nav { position: static; width: 100%; flex-direction: row !important; flex-wrap: wrap; gap: 4px; }
+  .settings-nav .nav { width: auto; }
+}
+
+/* Jobs: filters and details become drawers over the results when the screen is narrow. */
+.drawer-scrim { position: absolute; inset: 0; z-index: 19; background: rgba(20, 19, 18, 0.22); animation: fadein 160ms; }
+.rail.overlay { position: absolute; top: 0; bottom: 0; left: 0; z-index: 20; width: min(300px, 86%); background: var(--bg); box-shadow: 18px 0 50px rgba(0,0,0,.14); animation: slidein-l 220ms var(--ease); }
+@keyframes slidein-l { from { opacity: 0; transform: translateX(-20px); } to { opacity: 1; transform: none; } }
+.drawer.overlay { position: absolute; top: 0; bottom: 0; right: 0; z-index: 20; width: min(520px, 92%); box-shadow: -18px 0 50px rgba(0,0,0,.14); }
+.rail .rail-fold .fold-toggle { padding: 2px 4px; }
+.rail .rail-fold .fold-title h3 { margin: 0; }
+.rail .rail-fold .fold-summary { font-size: 11.5px; }
+
+/* Profile: sections fold away with a one-line summary; the identity card turns compact when space is tight. */
+.sec { margin-bottom: 18px; }
+.sec > .fold-head .fold-title { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+.id-main { align-items: center; text-align: center; padding-top: 24px; }
+.id-contacts { align-self: stretch; text-align: left; border-top: 1px solid var(--line-soft); padding-top: 14px; margin-top: 4px; }
+.id-strength .fold-title { font-size: 14px; }
+@container main (max-width: 900px) {
+  .profile-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .id-card { position: static; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+  .id-main { flex-direction: row !important; flex-wrap: wrap; align-items: center; text-align: left; padding-top: 16px; }
+  .id-main > :nth-child(2) { flex: 1; min-width: 0; }
+  .id-contacts { flex-basis: 100%; display: grid !important; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); padding-top: 10px; }
+}
+@container main (max-width: 640px) { .id-card { grid-template-columns: minmax(0, 1fr); } }
+.answers-sec .fold-title { font-size: 14px; }
+.answers-sec + .answers-sec { margin-top: 4px; }
+.answer-row[data-missing] .answer-val { color: var(--accent-text); }
+
+/* Preferences: grouped cards; label beside the control, stacked when the screen is narrow. */
+.pref-card { padding: 4px 22px 6px; margin-bottom: 14px; }
+.pref-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 15px; font-weight: 650; padding: 14px 0 10px; margin: 0; }
+.pref-row { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 20px; padding: 13px 0; border-top: 1px solid var(--line-soft); }
+@container main (max-width: 700px) { .pref-row { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+.pref-fold > .fold-head { padding: 10px 0 6px; }
+.pref-fold .fold-title { font-size: 15px; }
+.pref-why { font-weight: 400; display: none; }
+.pref-fold.open .pref-why { display: inline; }
+.pref-fold .fold-body { padding-top: 0; }
+.pref-card { padding: 2px 22px 4px; margin-bottom: 12px; }
+.pref-fold .fold-title { white-space: normal; flex-wrap: wrap; row-gap: 2px; }
+/* Setup at short window heights: less padding so a step that just fits does not get a needless scrollbar. */
+@media (max-height: 760px) { .setup-body { padding-top: 32px; padding-bottom: 20px; } }
+.contact-more { align-self: flex-start; }
+/* Settings: a provider card's actions move under its details when the column is narrow, instead of squeezing them. */
+.prov-card { flex-wrap: wrap; }
+.prov-card > .grow { min-width: 220px; }
+.settings-about { border-top: 1px solid var(--line-soft); padding-top: 14px; user-select: text; }

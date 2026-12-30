@@ -7,7 +7,7 @@ use std::time::Duration;
 
 pub type Db = SqlitePool;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_init.sql")), (2, include_str!("../migrations/0002_discovery.sql")), (3, include_str!("../migrations/0003_pipeline.sql")), (4, include_str!("../migrations/0004_tracker.sql")), (5, include_str!("../migrations/0005_roles.sql")), (6, include_str!("../migrations/0006_apply_runs.sql")), (7, include_str!("../migrations/0007_applied_undo.sql")), (8, include_str!("../migrations/0008_ai_answers.sql")), (9, include_str!("../migrations/0009_newgrad.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_init.sql")), (2, include_str!("../migrations/0002_discovery.sql")), (3, include_str!("../migrations/0003_pipeline.sql")), (4, include_str!("../migrations/0004_tracker.sql")), (5, include_str!("../migrations/0005_roles.sql")), (6, include_str!("../migrations/0006_apply_runs.sql")), (7, include_str!("../migrations/0007_applied_undo.sql")), (8, include_str!("../migrations/0008_ai_answers.sql")), (9, include_str!("../migrations/0009_newgrad.sql")), (10, include_str!("../migrations/0010_email_match.sql")), (11, include_str!("../migrations/0011_search_prefix.sql"))];
 
 pub async fn open(path: &Path) -> Result<Db> {
     let opts = SqliteConnectOptions::new()

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Answer } from "../lib/api";
 import { useApp } from "../lib/store";
 import { QUESTIONS, SECTIONS, SECTION_NOTE, isCustom, suggestion, type Question } from "../lib/questions";
-import { Icon } from "./ui";
+import { Collapsible, Icon } from "./ui";
 import { Sheet } from "./Sheet";
 
 type Values = Record<string, string>;
@@ -42,14 +42,20 @@ export function AnswersTab() {
 
       {SECTIONS.map((sec) => {
         const qs = QUESTIONS.filter((q) => q.section === sec);
+        const firstMissing = SECTIONS.find((x) => QUESTIONS.some((q) => q.section === x && !q.optional && !answered(values[q.key])));
+        const req = qs.filter((q) => !q.optional);
+        const left = req.filter((q) => !answered(values[q.key])).length;
         return (
-          <div key={sec}>
-            <div className="group-label">{sec}</div>
+          // Folded sections keep the page short; a section with a required question left open shows itself.
+          <Collapsible key={sec} id={`answers.${sec}`} className="answers-sec" title={sec} defaultOpen={sec === firstMissing}
+            summary={left ? `${left} required ${left === 1 ? "question" : "questions"} left` : qs.filter((q) => answered(values[q.key])).map((q) => values[q.key]).slice(0, 4).join(" · ") || "Optional"}
+            actions={<span className={`small ${left ? "error-text" : "sub"}`}>{req.length ? `${req.length - left}/${req.length}` : `${qs.filter((q) => answered(values[q.key])).length}/${qs.length}`}</span>}>
             <div className="group">
               {qs.map((q) => {
                 const v = values[q.key];
+                const need = !q.optional && !answered(v);
                 return (
-                  <button key={q.key} className="group-row answer-row" onClick={() => setAsk({ keys: [q.key], start: 0 })}>
+                  <button key={q.key} className="group-row answer-row" data-missing={need || undefined} onClick={() => setAsk({ keys: [q.key], start: 0 })}>
                     <div className="grow" style={{ minWidth: 0, textAlign: "left" }}>
                       <div style={{ fontWeight: 500 }}>{q.question}</div>
                     </div>
@@ -60,12 +66,11 @@ export function AnswersTab() {
               })}
             </div>
             {SECTION_NOTE[sec] && <p className="small sub group-foot">{SECTION_NOTE[sec]}</p>}
-          </div>
+          </Collapsible>
         );
       })}
 
-      <div>
-        <div className="group-label">Answers saved from application forms</div>
+      <Collapsible id="answers.custom" className="answers-sec" defaultOpen={false} title="Answers saved from application forms" summary={`${custom.length} saved`} actions={<span className="small sub">{custom.length}</span>}>
         <div className="group">
           {custom.length === 0 && <div className="group-row small sub">When a form asks something new, answer it in the auto-apply panel and tick "Save for next time". It shows up here.</div>}
           {custom.map((a) => (
@@ -76,7 +81,7 @@ export function AnswersTab() {
             </button>
           ))}
         </div>
-      </div>
+      </Collapsible>
 
       {ask && <AskSheet keys={ask.keys} start={ask.start} values={values} workAuth={settings?.prefs.workAuth ?? ""} onClose={() => setAsk(null)} onSave={(a) => save([a])} />}
       {editCustom && <CustomSheet a={editCustom} onClose={() => setEditCustom(null)} onSave={(a, msg) => { setEditCustom(null); void save([a], msg); }} />}

@@ -95,6 +95,15 @@ pub struct Quirks {
     pub token_param: Option<String>,
     pub no_temperature: bool,
     pub no_stream_options: bool,
+    /// The model thinks before answering and once used its whole answer on that: ask it to think less and give
+    /// it room. Learned from an empty answer, remembered per model.
+    #[serde(default)]
+    pub thinks: bool,
+    /// The provider refuses these thinking controls; leave them out.
+    #[serde(default)]
+    pub no_reasoning_effort: bool,
+    #[serde(default)]
+    pub no_template_kwargs: bool,
 }
 
 const QUIRKS_KEY: &str = "ai_model_quirks";
@@ -139,6 +148,11 @@ pub fn token_param(cfg: &AiSettings, q: &Quirks) -> String {
 
 /// The chat request body, shaped to what this model accepts.
 pub fn request_body(cfg: &AiSettings, q: &Quirks, system: &str, user: &str, max_tokens: u32) -> Value {
+    // A thinking model: switch thinking off where the model has a switch ("/no_think" for Nemotron and Qwen, the
+    // chat template flag for vLLM and NVIDIA NIM, low effort for OpenAI-style APIs), and leave room for whatever
+    // thinking it still does before the answer.
+    let system = if q.thinks { format!("/no_think\n{system}") } else { system.to_string() };
+    let max_tokens = if q.thinks { (max_tokens * 4).clamp(4096, 16000) } else { max_tokens };
     let mut body = json!({
         "model": cfg.model,
         "messages": [
@@ -147,6 +161,12 @@ pub fn request_body(cfg: &AiSettings, q: &Quirks, system: &str, user: &str, max_
         ],
         "stream": true,
     });
+    if q.thinks && !q.no_reasoning_effort {
+        body["reasoning_effort"] = json!("low");
+    }
+    if q.thinks && !q.no_template_kwargs {
+        body["chat_template_kwargs"] = json!({"enable_thinking": false, "thinking": false});
+    }
     if !q.no_temperature {
         body["temperature"] = json!(0.1);
     }
@@ -188,6 +208,14 @@ pub fn adapt(cfg: &AiSettings, q: &mut Quirks, error: &str) -> bool {
     }
     if e.contains("stream_options") && !q.no_stream_options {
         q.no_stream_options = true;
+        return true;
+    }
+    if e.contains("reasoning_effort") && !q.no_reasoning_effort {
+        q.no_reasoning_effort = true;
+        return true;
+    }
+    if (e.contains("chat_template_kwargs") || e.contains("enable_thinking")) && !q.no_template_kwargs {
+        q.no_template_kwargs = true;
         return true;
     }
     false
@@ -302,10 +330,20 @@ impl<'a> Ai<'a> {
                 ct = v["usage"]["completion_tokens"].as_i64();
             }
         }
+        if content.trim().is_empty() && reasoning > 0 && !quirks.thinks {
+            // It thought until it ran out of room. Learn that about this model and ask once more, with thinking
+            // switched off where possible and room to spare.
+            tracing::info!(task, model = %self.cfg.model, reasoning_chars = reasoning, "thinking model: asking again with thinking off and more room");
+            quirks.thinks = true;
+            remember_quirks(self.db, &self.cfg, &quirks).await;
+            drop(_slot);
+            drop(_bg);
+            return Box::pin(self.chat_stream(task, system, user, max_tokens, on_progress)).await;
+        }
         if content.trim().is_empty() {
             tracing::warn!(task, model = %self.cfg.model, reasoning_chars = reasoning, "empty answer");
             return Err(msg(if reasoning > 0 {
-                "The model spent its whole answer on reasoning. Try again, or pick a faster non-reasoning model in Settings."
+                "This model kept thinking and gave no answer, even with thinking turned down. Pick another model in Settings."
             } else {
                 "The AI provider sent an empty answer. Try again, or pick another model in Settings."
             }));
@@ -514,6 +552,26 @@ mod tests {
         let w: W = parse_json(r#"{"experience":[{"location":null,"bullets":["a",null]}]}"#).unwrap();
         assert_eq!(w.experience[0].location, "");
         assert_eq!(w.experience[0].bullets, vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn thinking_models_are_asked_to_think_less() {
+        let cfg = AiSettings { model: "nvidia/nemotron-3.5-lightning-30b-a3b".into(), ..Default::default() };
+        let mut q = Quirks { thinks: true, ..Default::default() };
+        let b = request_body(&cfg, &q, "Fill the form.", "Q", 1000);
+        assert!(b["messages"][0]["content"].as_str().unwrap().starts_with("/no_think\n"));
+        assert_eq!(b["reasoning_effort"], "low");
+        assert_eq!(b["chat_template_kwargs"]["enable_thinking"], false);
+        let room = b.get("max_tokens").or(b.get("max_completion_tokens")).and_then(|v| v.as_u64()).unwrap_or(0);
+        assert!(room == 0 || room >= 4000, "thinking models get room: {room}");
+        // A provider that refuses a control: it's dropped, the other one stays.
+        assert!(adapt(&cfg, &mut q, "Unrecognized request argument supplied: reasoning_effort"));
+        let b = request_body(&cfg, &q, "Fill the form.", "Q", 1000);
+        assert!(b.get("reasoning_effort").is_none() && b.get("chat_template_kwargs").is_some());
+        // Ordinary models are unchanged.
+        let plain = request_body(&cfg, &Quirks::default(), "Fill the form.", "Q", 1000);
+        assert_eq!(plain["messages"][0]["content"], "Fill the form.");
+        assert!(plain.get("reasoning_effort").is_none());
     }
 
     #[test]

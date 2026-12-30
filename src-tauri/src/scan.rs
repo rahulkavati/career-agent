@@ -110,7 +110,8 @@ pub async fn fetch_details(db: &Db, http: &reqwest::Client, on: &(dyn Fn(String)
     let st = settings(db).await?;
     let profile = load_profile(db).await?.unwrap_or_default();
     let rows: Vec<(String, String, String, bool, String, String, String)> = sqlx::query_as(
-        "SELECT j.id, j.title, j.location, j.remote, c.ats, c.slug, j.url FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.closed = 0 AND j.detail = 0 AND j.state != 'hidden'",
+        // Jobs found on the new-grad list or from a link have no company record: they are read from their own URL.
+        "SELECT j.id, j.title, j.location, j.remote, COALESCE(c.ats, 'newgrad'), COALESCE(c.slug, ''), j.url FROM jobs j LEFT JOIN companies c ON c.id = j.company_id WHERE j.closed = 0 AND j.state != 'hidden' AND (j.detail = 0 OR (j.excluded = 0 AND j.dup_of IS NULL AND length(j.description) < 200)) ORDER BY j.excluded, j.local_score DESC",
     ).fetch_all(db).await?;
     let wanted: Vec<_> = {
         let m = matching::Matcher::new(&profile, &st.prefs);
@@ -165,8 +166,12 @@ pub async fn rescore(db: &Db) -> Result<i64> {
     let profile = load_profile(db).await?.unwrap_or_default();
     let key = matching::score_key(&profile, &st.prefs);
     type Row = (String, String, String, bool, String, Option<f64>, Option<f64>, String, String);
-    let rows: Vec<Row> = sqlx::query_as("SELECT id, title, location, remote, description, salary_min, salary_max, COALESCE(posted_at, first_seen), company FROM jobs WHERE closed = 0 AND (score_key IS NULL OR score_key != ?)")
-        .bind(&key).fetch_all(db).await?;
+    let rows: Vec<Row> = sqlx::query_as::<_, (String, String, String, bool, String, Option<f64>, Option<f64>, String, String, String)>("SELECT id, title, location, remote, description, salary_min, salary_max, COALESCE(posted_at, first_seen), company, url FROM jobs WHERE closed = 0 AND (score_key IS NULL OR score_key != ?)")
+        .bind(&key).fetch_all(db).await?.into_iter().map(|(id, t, loc, r, d, a, b, p, c, url)| {
+            // A listing with no real place ("2 Locations"): the place its link names.
+            let loc = if loc.trim().is_empty() || normalize::vague_location(&loc) { normalize::location_from_url(&url).unwrap_or(loc) } else { loc };
+            (id, t, loc, r, d, a, b, p, c)
+        }).collect();
     // Companies that say in any posting that they sponsor visas.
     let sponsors: std::collections::HashSet<String> = sqlx::query_scalar::<_, String>("SELECT DISTINCT lower(company) FROM jobs WHERE sponsor = 1").fetch_all(db).await?.into_iter().collect();
     let prefs = st.prefs.clone();

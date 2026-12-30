@@ -12,7 +12,8 @@ function (op, arg) {
   const CONTINUE = /^(next|continue|save (and|&) continue|save (and|&) next|next step|proceed|continue to (next|the next)( step)?)\b/i;
   const FINAL = /submit|send|apply|finish|complete|sign|log ?in|register|create account/i;
   const SUBMIT = /^(submit( my| your)?( application)?|send( my)? application|finish( and submit)?|complete application)$/i;
-  const buttons = () => [...document.querySelectorAll("button, input[type=submit], input[type=button], [role=button], a[data-automation-id*=Button]")].filter((b) => shown(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+  const anyButtons = () => [...document.querySelectorAll("button, input[type=submit], input[type=button], [role=button], a[data-automation-id*=Button], a.btn, a[class*=button], a[id*=submit], a[id*=continue], a[id*=next]")].filter(shown);
+  const buttons = () => anyButtons().filter((b) => !b.disabled && b.getAttribute("aria-disabled") !== "true");
   const findContinue = () => buttons().find((b) => { const t = btnText(b); return CONTINUE.test(t) && !FINAL.test(t); }) || null;
 
   if (op === "continue") {
@@ -54,8 +55,13 @@ function (op, arg) {
   const invalid = controls.filter((el) => el.getAttribute("aria-invalid") === "true").map(labelOf);
   const all = buttons();
   const cont = findContinue();
-  const submit = all.find((b) => SUBMIT.test(btnText(b))) || null;
-  const applyBtn = all.find((b) => /^(apply|apply now|apply for this job|start application)$/i.test(btnText(b))) || null;
+  // A form's own submit button that says only "Apply" (Rippling and others) is the final submit too, when the form
+  // has real questions in it (a posting's "Apply" link has none).
+  const formSubmit = (b) => b.type === "submit" && /^apply( now)?$/i.test(btnText(b)) && b.form && b.form.querySelectorAll("input:not([type=hidden]), select, textarea, [role=combobox]").length >= 3;
+  // Many forms grey out Submit until the required answers are in: a disabled Submit still marks the page as the form.
+  const withOff = anyButtons();
+  const submit = withOff.find((b) => SUBMIT.test(btnText(b))) || withOff.find(formSubmit) || null;
+  const applyBtn = all.find((b) => /^(apply|apply now|apply for this job|start application)$/i.test(btnText(b)) && !formSubmit(b)) || null;
   const busy = [...document.querySelectorAll("[aria-busy=true]")].some(shown);
   const confirm = /application (was |has been )?(submitted|received|sent)|thank you for (applying|your application)/i.test(heading + " " + bodyText.slice(0, 600));
   const review = /\breview\b/i.test(heading) || /\breview\b/i.test(progress.label);

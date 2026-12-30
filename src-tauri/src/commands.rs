@@ -53,9 +53,13 @@ pub async fn app_bootstrap(st: State<'_, AppState>) -> Result<Bootstrap> {
 }
 
 #[tauri::command]
-pub async fn save_settings(st: State<'_, AppState>, settings: Settings) -> Result<Settings> {
+pub async fn save_settings(app: AppHandle, st: State<'_, AppState>, settings: Settings) -> Result<Settings> {
     let old = scan::settings(&st.db).await?;
     db::set(&st.db, "settings", &settings).await?;
+    // The floating button is its own window: tell it when the look changes (theme, accent, density).
+    if serde_json::to_string(&old.ui)? != serde_json::to_string(&settings.ui)? {
+        let _ = app.emit_to("bubble", "ui-changed", &settings.ui);
+    }
     if serde_json::to_string(&old.prefs)? != serde_json::to_string(&settings.prefs)? {
         scan::rescore(&st.db).await?;
     }
@@ -269,6 +273,14 @@ pub async fn import_resume(app: AppHandle, st: State<'_, AppState>, path: String
             (p, Some(e.to_string()))
         }
     };
+    // A resume has no street address or postal code: keep the ones already on your profile.
+    let mut profile = profile;
+    if let Ok(Some(old)) = sqlx::query_scalar::<_, String>("SELECT data FROM profile WHERE id = 1").fetch_optional(&st.db).await {
+        if let Ok(old) = serde_json::from_str::<Profile>(&old) {
+            if profile.address.is_empty() { profile.address = old.address; }
+            if profile.postal.is_empty() { profile.postal = old.postal; }
+        }
+    }
     emit("Checking how ATS software reads it".into(), false);
     let ats = resume::ats_check(&ex.text, Some(&profile));
     emit(format!("ATS score {}", ats.score), true);
@@ -798,6 +810,29 @@ mod tests {
         assert_eq!(query_jobs(&db, "new", Some("spring boot"), 400).await.unwrap().len(), 1);
         assert_eq!(query_jobs(&db, "new", None, 400).await.unwrap().len(), 1);
     }
+
+    /// The contract the browser preview copies (src/lib/search.ts): case-insensitive, word-prefix, every word,
+    /// over title, company and description; an unmatched search returns nothing; a blank one returns the list.
+    #[tokio::test]
+    async fn search_contract() {
+        let db = crate::db::open_memory().await.unwrap();
+        sqlx::query("INSERT INTO companies (id, name, ats, slug) VALUES (101, 'Northbeam', 'greenhouse', 'northbeam')").execute(&db).await.unwrap();
+        let mk = |id: &str, title: &str, d: &str| crate::sources::RawJob { ext_id: id.into(), title: title.into(), location: "Remote - US".into(), remote: true, url: format!("https://x/{id}"), description: d.into(), ..Default::default() };
+        scan::store_jobs(&db, 101, "Northbeam", "greenhouse", &[mk("1", "Senior Frontend Engineer", "React and TypeScript"), mk("2", "Backend Engineer", "Rust services")]).await.unwrap();
+        sqlx::query("UPDATE jobs SET local_score = 90").execute(&db).await.unwrap();
+        crate::rank::shortlist(&db, 50.0, 100).await.unwrap();
+        let n = |q: Option<&'static str>| { let db = db.clone(); async move { query_jobs(&db, "new", q, 400).await.unwrap().len() } };
+        assert_eq!(n(Some("FRONTEND")).await, 1, "case-insensitive");
+        assert_eq!(n(Some("fronten")).await, 1, "word prefix");
+        // Every prefix of a word finds it, however far it is typed (the stemmer used to break "enginee").
+        for q in ["engin", "enginee", "engineer", "ENGINEER"] { assert_eq!(n(Some(q)).await, 2, "{q}"); }
+        assert_eq!(n(Some("ontend")).await, 0, "not the middle of a word");
+        assert_eq!(n(Some("northbeam")).await, 2, "company");
+        assert_eq!(n(Some("react northbeam")).await, 1, "every word");
+        assert_eq!(n(Some("zzzz")).await, 0, "unmatched");
+        assert_eq!(n(Some("  ")).await, 2, "blank search is no search");
+        assert_eq!(n(None).await, 2);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -989,11 +1024,18 @@ pub async fn original_resume(st: State<'_, AppState>) -> Result<Option<OriginalF
 
 /// The file to upload for a job: the user's original when the chosen template is "original",
 /// otherwise a Word file of the chosen version. Returns (file name, mime, bytes).
-pub async fn upload_file_for_job(app: &AppHandle, job_title: &str) -> Result<(String, String, Vec<u8>, String)> {
+pub async fn upload_file_for_job(app: &AppHandle, job_id: &str, job_title: &str) -> Result<(String, String, Vec<u8>, String)> {
     let st = app.state::<AppState>();
     let settings = scan::settings(&st.db).await?;
-    let (row, template) = resume_for_job(&st.db, &settings, job_title).await?;
-    let row = row.ok_or_else(|| msg("Import your resume first."))?;
+    let (row, mut template) = resume_for_job(&st.db, &settings, job_title).await?;
+    // A resume tailored to this job and approved goes instead, in the same template as the one it came from.
+    let tailored = sqlx::query_as::<_, ResumeRow>("SELECT * FROM resumes WHERE kind = 'tailored' AND job_id = ? AND status = 'approved' ORDER BY updated_at DESC LIMIT 1").bind(job_id).fetch_optional(&st.db).await?;
+    if let Some(t) = &tailored {
+        if template == "original" || template.is_empty() {
+            template = if t.template.is_empty() || t.template == "original" { settings.template.clone() } else { t.template.clone() };
+        }
+    }
+    let row = tailored.or(row).ok_or_else(|| msg("Import your resume first."))?;
     if template == "original" {
         if let Some(f) = original_resume(st.clone()).await? {
             let bytes = tokio::fs::read(&f.path).await?;
@@ -1128,10 +1170,19 @@ pub async fn application_note(st: State<'_, AppState>, id: String, note: String)
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GmailStatus {
-    pub client_set: bool,
-    pub connected: bool,
+    /// "setup": no Google client in this build or added by the user. "off": ready to connect. "on": reading.
+    /// "reconnect": Google stopped honouring the permission; Connect again.
+    pub state: String,
+    /// "built-in" (Career Agent's client) or "own" (one the user added).
+    pub client: String,
+    /// Google still shows its "unverified app" screen for the built-in client.
+    pub unverified: bool,
+    pub connecting: bool,
     pub email: String,
     pub last_sync: Option<String>,
+    /// Why the last sync failed, if it did (cleared by the next good one).
+    pub last_error: Option<String>,
+    pub last_attempt: Option<String>,
     pub unclear: String,
     pub held: i64,
     pub read: i64,
@@ -1140,56 +1191,88 @@ pub struct GmailStatus {
 #[tauri::command]
 pub async fn gmail_status(st: State<'_, AppState>) -> Result<GmailStatus> {
     let s = scan::settings(&st.db).await?;
-    let has = |k: &'static str| tokio::task::spawn_blocking(move || secrets::get(k).ok().flatten().is_some());
-    let (secret, refresh) = (has(crate::gmail::SECRET).await.unwrap_or(false), has(crate::gmail::REFRESH).await.unwrap_or(false));
+    let g = s.gmail.clone();
+    let (client, refresh) = tokio::task::spawn_blocking(move || (crate::gmail::client(&g).map(|c| c.source), secrets::get(crate::gmail::REFRESH).ok().flatten().is_some()))
+        .await
+        .map_err(|_| msg("Keychain error"))?;
+    let state = match (client, refresh && !s.gmail.email.is_empty()) {
+        (None, _) => "setup",
+        (Some(_), true) if s.gmail.needs_reconnect => "reconnect",
+        (Some(_), true) => "on",
+        (Some(_), false) => "off",
+    };
     Ok(GmailStatus {
-        client_set: !s.gmail.client_id.is_empty() && secret,
-        connected: refresh && !s.gmail.email.is_empty(),
+        state: state.into(),
+        client: client.unwrap_or("").into(),
+        unverified: client == Some("built-in") && !crate::gmail::BUILT_IN_VERIFIED,
+        connecting: crate::gmail::is_connecting(),
         email: s.gmail.email.clone(),
         last_sync: s.gmail.last_sync.clone(),
+        last_error: s.gmail.last_error.clone(),
+        last_attempt: s.gmail.last_attempt.clone(),
         unclear: if s.gmail.unclear.is_empty() { "ask".into() } else { s.gmail.unclear.clone() },
         held: sqlx::query_scalar("SELECT COUNT(*) FROM emails WHERE state = 'held'").fetch_one(&st.db).await?,
         read: sqlx::query_scalar("SELECT COUNT(*) FROM emails").fetch_one(&st.db).await?,
     })
 }
 
+/// Adds the user's own Google client from the JSON file Google Cloud gives for a Desktop client (advanced; the app's
+/// built-in client is used otherwise).
 #[tauri::command]
-pub async fn gmail_set_client(app: AppHandle, st: State<'_, AppState>, client_id: String, client_secret: String) -> Result<()> {
-    let (id, secret) = (client_id.trim().to_string(), client_secret.trim().to_string());
-    if !id.ends_with(".apps.googleusercontent.com") {
-        return Err(msg("That doesn't look like a Google client ID. It ends with .apps.googleusercontent.com."));
-    }
-    if secret.len() < 10 {
-        return Err(msg("Paste the client secret from the same Google client."));
-    }
+pub async fn gmail_set_client(app: AppHandle, st: State<'_, AppState>, json: String) -> Result<()> {
+    let (id, secret) = crate::gmail::parse_client_file(&json)?;
     tokio::task::spawn_blocking(move || secrets::set(crate::gmail::SECRET, &secret)).await.map_err(|_| msg("Keychain error"))??;
     update_settings(&app, &st.db, |s| s.gmail.client_id = id.clone()).await?;
     Ok(())
 }
 
+/// Goes back to Career Agent's built-in client.
 #[tauri::command]
-pub async fn gmail_connect(app: AppHandle, st: State<'_, AppState>, in_app: Option<bool>) -> Result<String> {
+pub async fn gmail_clear_client(app: AppHandle, st: State<'_, AppState>) -> Result<()> {
+    tokio::task::spawn_blocking(|| secrets::delete(crate::gmail::SECRET)).await.map_err(|_| msg("Keychain error"))??;
+    update_settings(&app, &st.db, |s| s.gmail.client_id.clear()).await?;
+    Ok(())
+}
+
+/// Opens Google's permission page in the user's default browser and waits for them to finish there.
+#[tauri::command]
+pub async fn gmail_connect(app: AppHandle, st: State<'_, AppState>, hint: Option<String>) -> Result<String> {
     let s = scan::settings(&st.db).await?;
-    if s.gmail.client_id.is_empty() {
-        return Err(msg("Add your Google client first."));
-    }
+    let g = s.gmail.clone();
+    let client = tokio::task::spawn_blocking(move || crate::gmail::client(&g)).await.map_err(|_| msg("Keychain error"))?
+        .ok_or_else(|| msg("This build of Career Agent has no Google client. Add your own under Advanced."))?;
     let opener = app.clone();
-    let in_app = in_app.unwrap_or(false);
-    let (refresh, email) = crate::gmail::connect(&st.http, &s.gmail.client_id, move |url| {
-        if in_app {
-            // Google's page opens in Career Agent's own browser, so the Google sign-in stays there too, ready for
-            // career sites that offer "Sign in with Google".
-            let _ = opener.emit("gmail-auth", url);
-        } else {
-            use tauri_plugin_opener::OpenerExt;
-            let _ = opener.opener().open_url(url, None::<&str>);
-        }
+    let (refresh, email) = crate::gmail::connect(&st.http, &client, hint.as_deref(), move |url| {
+        use tauri_plugin_opener::OpenerExt;
+        let _ = opener.opener().open_url(url, None::<&str>);
     }).await?;
+    // Replacing an earlier permission: revoke the old one so only one stays active at Google.
+    let old = tokio::task::spawn_blocking(|| secrets::get(crate::gmail::REFRESH)).await.map_err(|_| msg("Keychain error"))?.ok().flatten();
+    if let Some(old) = old.filter(|o| *o != refresh) {
+        crate::gmail::revoke(&st.http, &old).await;
+    }
     tokio::task::spawn_blocking(move || secrets::set(crate::gmail::REFRESH, &refresh)).await.map_err(|_| msg("Keychain error"))??;
     let e = email.clone();
-    update_settings(&app, &st.db, |s| { s.gmail.email = e.clone(); s.gmail.last_sync = None; }).await?;
-    db::log(&st.db, "gmail", format!("Connected Gmail ({email}), read-only.")).await;
+    let same = s.gmail.email.eq_ignore_ascii_case(&email);
+    update_settings(&app, &st.db, |s| {
+        s.gmail.email = e.clone();
+        s.gmail.needs_reconnect = false;
+        // A different inbox starts fresh; reconnecting the same one carries on where it left off.
+        if !same { s.gmail.last_sync = None; }
+    }).await?;
+    db::log(&st.db, "gmail", format!("Connected Gmail ({email}), read-only, using {} Google client.", if client.source == "own" { "your own" } else { "Career Agent's" })).await;
+    // Bring Career Agent back to the front after the browser.
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
     Ok(email)
+}
+
+#[tauri::command]
+pub fn gmail_cancel() {
+    crate::gmail::cancel_connect();
 }
 
 #[tauri::command]
@@ -1197,27 +1280,88 @@ pub async fn gmail_disconnect(app: AppHandle, st: State<'_, AppState>) -> Result
     // Revoke at Google first, so the access is gone there too, not only forgotten here.
     let token = tokio::task::spawn_blocking(|| secrets::get(crate::gmail::REFRESH)).await.map_err(|_| msg("Keychain error"))??;
     if let Some(t) = token {
-        let body = format!("token={}", t.replace('%', "%25").replace('&', "%26").replace('=', "%3D").replace('+', "%2B").replace('/', "%2F"));
-        match st.http.post("https://oauth2.googleapis.com/revoke").header("content-type", "application/x-www-form-urlencoded").body(body).send().await {
-            Ok(r) if r.status().is_success() || r.status().as_u16() == 400 => {}
-            Ok(r) => tracing::warn!("revoke answered {}", r.status()),
-            Err(e) => tracing::warn!("couldn't reach Google to revoke: {e}"),
-        }
+        crate::gmail::revoke(&st.http, &t).await;
     }
     tokio::task::spawn_blocking(|| secrets::delete(crate::gmail::REFRESH)).await.map_err(|_| msg("Keychain error"))??;
-    update_settings(&app, &st.db, |s| { s.gmail.email.clear(); s.gmail.last_sync = None; }).await?;
+    update_settings(&app, &st.db, |s| { s.gmail.email.clear(); s.gmail.last_sync = None; s.gmail.needs_reconnect = false; }).await?;
     db::log(&st.db, "gmail", "Disconnected Gmail. Emails already read stay on this computer until you erase data.").await;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn gmail_sync(app: AppHandle, st: State<'_, AppState>) -> Result<crate::gmail::SyncReport> {
-    let s = scan::settings(&st.db).await?;
+    run_gmail_sync(&app, &st.db, &st.http).await
+}
+
+static GMAIL_SYNCING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// One Gmail sync, from the Sync button or the background timer. Only one runs at a time; a failure is
+/// recorded so the Gmail sheet can say what went wrong instead of looking idle.
+pub async fn run_gmail_sync(app: &AppHandle, db: &crate::db::Db, http: &reqwest::Client) -> Result<crate::gmail::SyncReport> {
+    use std::sync::atomic::Ordering;
+    if GMAIL_SYNCING.swap(true, Ordering::SeqCst) {
+        return Err(msg("Gmail is already syncing."));
+    }
+    struct Done;
+    impl Drop for Done {
+        fn drop(&mut self) {
+            GMAIL_SYNCING.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _done = Done;
+    let s = scan::settings(db).await?;
+    if s.gmail.email.is_empty() {
+        return Err(msg("Connect Gmail first."));
+    }
+    let token = match crate::gmail::access_token(http, &s.gmail).await {
+        Ok(t) => t,
+        Err(crate::gmail::TokenError::Revoked) => {
+            update_settings(app, db, |s| { s.gmail.needs_reconnect = true; s.gmail.last_error = Some("Google stopped Career Agent's access. Press Reconnect.".into()); s.gmail.last_attempt = Some(db::now()); }).await?;
+            db::log(db, "gmail", "Google stopped Career Agent's access to Gmail. Reconnect to keep reading job emails.").await;
+            return Err(msg("Google stopped Career Agent's access to your Gmail (it was removed in your Google account, or your password changed). Press Reconnect."));
+        }
+        Err(crate::gmail::TokenError::Other(e)) => {
+            let e2 = e.clone();
+            update_settings(app, db, |s| { s.gmail.last_error = Some(e2); s.gmail.last_attempt = Some(db::now()); }).await?;
+            return Err(msg(e));
+        }
+    };
     let started = db::now();
-    let rep = crate::gmail::sync(&st.db, &st.http, &s.gmail).await?;
-    update_settings(&app, &st.db, |s| s.gmail.last_sync = Some(started.clone())).await?;
-    db::log(&st.db, "gmail", format!("Read {} new job emails: {} applications updated, {} added, {} waiting for you.", rep.checked, rep.updated, rep.added, rep.held)).await;
+    let rep = match crate::gmail::sync(db, http, &s.gmail, &token).await {
+        Ok(r) => r,
+        Err(e) => {
+            let text = e.to_string();
+            update_settings(app, db, |s| { s.gmail.last_error = Some(text); s.gmail.last_attempt = Some(db::now()); }).await?;
+            return Err(e);
+        }
+    };
+    // When some emails couldn't be read, keep the old starting point so they're listed again next time.
+    let advance = rep.failed == 0;
+    update_settings(app, db, |s| { if advance { s.gmail.last_sync = Some(started.clone()); } s.gmail.needs_reconnect = false; s.gmail.last_error = None; s.gmail.last_attempt = Some(db::now()); }).await?;
+    if rep.checked > 0 || rep.failed > 0 {
+        db::log(db, "gmail", format!("Read {} new job emails: {} applications updated, {} added, {} waiting for you{}.", rep.checked, rep.updated, rep.added, rep.held,
+            if rep.failed > 0 { format!(", {} to retry", rep.failed) } else { String::new() })).await;
+    }
+    let _ = app.emit("applications-changed", ());
     Ok(rep)
+}
+
+/// Syncs Gmail a minute after launch and every 15 minutes while Career Agent runs, when Gmail is connected.
+pub fn start_gmail_autosync(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        loop {
+            let st = app.state::<AppState>();
+            if let Ok(s) = scan::settings(&st.db).await {
+                if !s.gmail.email.is_empty() && !s.gmail.needs_reconnect {
+                    if let Err(e) = run_gmail_sync(&app, &st.db, &st.http).await {
+                        tracing::warn!("gmail auto-sync: {e}");
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(15 * 60)).await;
+        }
+    });
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -1233,11 +1377,33 @@ pub struct HeldEmail {
     pub company: Option<String>,
     pub role: Option<String>,
     pub ai_note: Option<String>,
+    pub hold_reason: Option<String>,
+    #[sqlx(skip)]
+    pub choices: Vec<AppChoice>,
+    #[serde(skip)]
+    pub candidates: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct AppChoice {
+    pub id: String,
+    pub title: String,
+    pub status: String,
 }
 
 #[tauri::command]
 pub async fn emails_held(st: State<'_, AppState>) -> Result<Vec<HeldEmail>> {
-    Ok(sqlx::query_as("SELECT id, from_name, from_addr, subject, snippet, received_at, kind, company, role, ai_note FROM emails WHERE state = 'held' ORDER BY received_at DESC LIMIT 200").fetch_all(&st.db).await?)
+    let mut rows: Vec<HeldEmail> = sqlx::query_as("SELECT id, from_name, from_addr, subject, snippet, received_at, kind, company, role, ai_note, hold_reason, candidates FROM emails WHERE state = 'held' ORDER BY received_at DESC LIMIT 200").fetch_all(&st.db).await?;
+    for r in rows.iter_mut() {
+        let ids: Vec<String> = r.candidates.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+        for id in ids {
+            if let Some((title, status)) = sqlx::query_as::<_, (String, String)>("SELECT j.title, a.status FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.id = ?").bind(&id).fetch_optional(&st.db).await? {
+                r.choices.push(AppChoice { id, title, status });
+            }
+        }
+    }
+    Ok(rows)
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -1259,7 +1425,7 @@ pub async fn email_get(st: State<'_, AppState>, id: String) -> Result<EmailView>
 
 /// The user decides what a held email means (or that it isn't about an application).
 #[tauri::command]
-pub async fn email_decide(st: State<'_, AppState>, id: String, kind: String, company: Option<String>) -> Result<()> {
+pub async fn email_decide(st: State<'_, AppState>, id: String, kind: String, company: Option<String>, application_id: Option<String>) -> Result<()> {
     let k = crate::mailclass::Kind::parse(&kind).ok_or_else(|| msg("Unknown choice"))?;
     let (subject, received, guess, role): (String, String, Option<String>, Option<String>) = sqlx::query_as("SELECT subject, received_at, company, role FROM emails WHERE id = ?").bind(&id).fetch_one(&st.db).await?;
     let company = company.filter(|c| !c.trim().is_empty()).or(guess);
@@ -1267,7 +1433,7 @@ pub async fn email_decide(st: State<'_, AppState>, id: String, kind: String, com
         return Err(msg("Which company is this from? Add the company name."));
     }
     sqlx::query("UPDATE emails SET company = ? WHERE id = ?").bind(&company).bind(&id).execute(&st.db).await?;
-    crate::gmail::apply(&st.db, &id, k, company.as_deref(), role.as_deref(), &received, &subject, "user").await?;
+    crate::gmail::apply_to(&st.db, &id, k, company.as_deref(), role.as_deref(), &received, &subject, "user", application_id.as_deref().filter(|s| !s.is_empty())).await?;
     if k == crate::mailclass::Kind::NotJob {
         sqlx::query("UPDATE emails SET state = 'ignored' WHERE id = ?").bind(&id).execute(&st.db).await?;
     }
@@ -1325,7 +1491,7 @@ pub async fn email_ask_ai(st: State<'_, AppState>, ids: Vec<String>) -> Result<i
 }
 
 /// Changes stored settings from the backend and tells the window, so the UI never holds a stale copy.
-async fn update_settings(app: &AppHandle, db: &Db, f: impl FnOnce(&mut Settings)) -> Result<()> {
+pub async fn update_settings(app: &AppHandle, db: &Db, f: impl FnOnce(&mut Settings)) -> Result<()> {
     let mut s = scan::settings(db).await?;
     f(&mut s);
     db::set(db, "settings", &s).await?;

@@ -11,20 +11,27 @@ export function Sheet({ title, onCancel, onSave, saveLabel = "Save", cancelLabel
   // The latest handlers, so the key listener never has to be re-attached while typing.
   const h = useRef({ onCancel, onSave, canSave });
   h.current = { onCancel, onSave, canSave };
-  // Focus the first field once, when the sheet opens (never again, or typing would jump back to it).
-  useEffect(() => { box.current?.querySelector<HTMLElement>("input, textarea, select")?.focus(); }, []);
+  // Focus the first field once, when the sheet opens (never again, or typing would jump back to it), and give focus
+  // back to whatever opened the sheet when it closes.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    (box.current?.querySelector<HTMLElement>("input, textarea, select") ?? box.current)?.focus();
+    return () => { if (opener && opener.isConnected) opener.focus({ preventScroll: true }); };
+  }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       // A field that used Escape itself (closing suggestions) keeps the sheet open.
       if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); h.current.onCancel(); }
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && h.current.onSave && h.current.canSave) { e.preventDefault(); h.current.onSave(); }
+      // Tab stays inside the sheet while it is open.
+      if (e.key === "Tab" && box.current) trapTab(e, box.current);
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, []);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div ref={box} className="sheet" role="dialog" aria-modal="true" aria-label={title} style={{ width: `min(${width}px, calc(100vw - 48px))` }}>
+      <div ref={box} tabIndex={-1} className="sheet" role="dialog" aria-modal="true" aria-label={title} style={{ width: `min(${width}px, calc(100vw - 48px))` }}>
         <header className="sheet-head">
           <button className="btn btn-quiet" style={{ minWidth: 72, color: "var(--accent-text)", justifyContent: "flex-start" }} onClick={onCancel}>{cancelLabel}</button>
           <h2 className="sheet-title">{title}</h2>
@@ -55,4 +62,14 @@ export function FormRow({ label, children, top }: { label: string; children: Rea
       <span className="frow-field">{children}</span>
     </label>
   );
+}
+
+/** Keeps Tab and Shift+Tab cycling through the controls of an open dialog. */
+export function trapTab(e: KeyboardEvent, root: HTMLElement) {
+  const els = [...root.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.hasAttribute("disabled") && x.offsetParent !== null);
+  if (!els.length) return;
+  const first = els[0], last = els[els.length - 1];
+  if (!root.contains(document.activeElement)) { e.preventDefault(); first.focus(); return; }
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 }

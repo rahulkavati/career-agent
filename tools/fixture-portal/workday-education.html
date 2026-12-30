@@ -1,0 +1,40 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>My Experience</title></head>
+<body>
+<!-- Shaped after a real Workday Education section (RTX, Dec 2026): h5 block titles, School text box, Degree list,
+     Field of Study search picker, year-only "From". Blocks start filled by Workday's resume reader in the wrong
+     order (Bachelors first). Test data only. -->
+<div role="group" aria-labelledby="Education-section"><h4 id="Education-section">Education</h4>
+<div id="blocks"></div></div>
+<script>
+const FIELDS = ["Computer Science (Software)", "Computer Science and Technology", "Computer Science/IT", "Electronics and Communication Engineering", "Electrical Engineering"];
+function block(n, school, degree) {
+  const d = document.createElement('div'); d.setAttribute('role', 'group'); d.setAttribute('aria-labelledby', `Education-${n}-panel`);
+  d.innerHTML = `<div><h5 id="Education-${n}-panel">Education ${n}</h5><button>Delete</button></div>
+  <div data-automation-id="formField-schoolName"><label for="s${n}"><span>School or University</span><abbr>*</abbr></label><input type="text" id="s${n}" aria-required="true" value="${school}"></div>
+  <div data-automation-id="formField-degree"><label for="d${n}"><span>Degree</span><abbr>*</abbr></label><select id="d${n}" aria-required="true"><option value="">Select One</option><option>Bachelors</option><option>Masters</option></select></div>
+  <div data-automation-id="formField-fieldOfStudy"><label for="f${n}">Field of Study</label>
+    <div data-automation-id="multiSelectContainer" id="msc-${n}"><ul data-automation-id="selectedItemList"></ul><input id="f${n}" placeholder="Search" data-uxi-widget-type="selectinput"></div></div>
+  <div data-automation-id="formField-firstYearAttended"><fieldset><legend><label>From</label></legend>
+    <div role="group" data-automation-id="dateInputWrapper"><input role="spinbutton" aria-label="Year" id="y${n}" placeholder="YYYY"></div></fieldset></div>`;
+  document.getElementById('blocks').appendChild(d);
+  d.querySelector('select').value = degree;
+  const inp = d.querySelector('#f' + n), list = d.querySelector('ul');
+  inp.__reactProps$x = { onKeyDown: (e) => {
+    if (e.key !== 'Tab') return;
+    const q = e.target.value.toLowerCase();
+    const hits = FIELDS.filter((t) => t.toLowerCase().includes(q.split(' ')[0]));
+    document.querySelectorAll('[data-automation-widget="wd-popup"]').forEach((p) => p.remove());
+    const pop = document.createElement('div'); pop.setAttribute('data-automation-widget', 'wd-popup');
+    pop.innerHTML = `<div data-associated-widget="msc-${n}">` + hits.map((t) => `<div data-automation-id="promptLeafNode"><div data-automation-id="promptOption" data-automation-label="${t}"><input type="radio"><span>${t}</span></div></div>`).join('') + '</div>';
+    document.body.appendChild(pop);
+    pop.querySelectorAll('[data-automation-id="promptLeafNode"]').forEach((x) => x.addEventListener('click', () => { list.innerHTML = `<li data-automation-id="selectedItem">${x.textContent}</li>`; pop.remove(); }));
+  } };
+  const y = d.querySelector('#y' + n);
+  y.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp') y.value = String((+y.value || 0) + 1); });
+}
+block(1, "Example Institute of Technology", "Bachelors");
+block(2, "State University", "Masters");
+window.__state = () => [1, 2].map((n) => ({ school: document.getElementById('s' + n).value, degree: document.getElementById('d' + n).value, field: document.querySelector(`#msc-${n} ul`).textContent, from: document.getElementById('y' + n).value }));
+</script>
+</body></html>

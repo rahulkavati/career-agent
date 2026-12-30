@@ -1,0 +1,87 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Education</title></head>
+<body>
+<!-- Synthetic page shaped like Workday's searchable picker (Field of Study): typing and Tab selects only an exact
+     match; otherwise a popup at the end of <body> lists matches as radio options. Test data only. -->
+<h3>Education 1</h3>
+<div data-automation-id="formField-degree"><label for="deg">Degree*</label><select id="deg"><option value="">Select One</option><option>Bachelors</option><option>Masters</option></select></div>
+<div data-automation-id="formField-field-of-study">
+  <label for="fos">Field of Study*</label>
+  <div data-automation-id="multiSelectContainer" id="msc-1">
+    <ul data-automation-id="selectedItemList"></ul>
+    <input id="fos" type="text" data-automation-id="searchBox" aria-required="true">
+  </div>
+</div>
+<h3>Skills</h3>
+<div data-automation-id="formField-skills">
+  <label for="sk">Type to Add Skills</label>
+  <div data-automation-id="multiSelectContainer" id="msc-2">
+    <div id="sk-chips"><div data-automation-id="selectedItem" aria-label="Java, press delete to clear value"><p data-automation-id="promptOption">Java</p></div></div>
+    <input id="sk" type="text" placeholder="Search" data-uxi-widget-type="selectinput">
+    <div data-automation-id="promptAriaInstruction" aria-hidden="true" style="display:none">1 item selected</div>
+  </div>
+</div>
+<button data-automation-id="pageFooterBackButton">Back</button>
+<button data-automation-id="pageFooterNextButton">Save and Continue</button>
+<script>
+const ALL = ["Computer Science (Software)", "Computer Science - Business", "Computer Science and Technology", "Computer Science Technology",
+  "Computer Science/Communications", "Computer Science/Finance", "Computer Science/IT", "Computing & Info Science", "Engineering-Computer Science",
+  "Master of Engineering Science, Electrical and Computer Engineering", "Math & Computer Science", "Physics, Computer Science",
+  "Computer Engineering", "Information Science", "Computer Information Systems", "Computer and Information Science", "Software Engineering", "Data Science"];
+const input = document.getElementById('fos');
+const list = document.querySelector('[data-automation-id="selectedItemList"]');
+let picks = 0;
+function select(t) { list.innerHTML = `<li data-automation-id="selectedItem">${t}</li>`; picks++; closePopup(); }
+function closePopup() { const p = document.querySelector('[data-automation-widget="wd-popup"]'); if (p) p.remove(); }
+function search(q) {
+  const hits = ALL.filter((t) => t.toLowerCase().includes(q.toLowerCase().split(' ')[0]));
+  const exact = ALL.find((t) => t.toLowerCase() === q.toLowerCase());
+  if (exact) return select(exact);
+  closePopup();
+  const pop = document.createElement('div');
+  pop.setAttribute('data-automation-widget', 'wd-popup');
+  pop.innerHTML = `<div data-associated-widget="msc-1"><div>Search Results (${hits.length})</div><div style="max-height:300px;overflow:auto">` +
+    hits.map((t, i) => `<div data-automation-id="promptLeafNode"><div data-automation-id="promptOption" data-automation-label="${t}" id="opt-${i}"><input type="radio" aria-label="${t}"><span>${t}</span></div></div>`).join('') + '</div></div>';
+  document.body.appendChild(pop);
+  // #mode= how this tenant's rows react: "press" (mousedown then click on the row), "radio" (only the radio's own
+  // change), "react" (only the row's React handler; native events do nothing), "keys" (only arrow keys + Enter).
+  const mode = new URLSearchParams(location.hash.slice(1)).get('mode') || 'press';
+  const label = (n) => n.querySelector('[data-automation-id="promptOption"]').getAttribute('data-automation-label');
+  pop.querySelectorAll('[data-automation-id="promptLeafNode"]').forEach((n) => {
+    if (mode === 'press') { let down = false; n.addEventListener('mousedown', () => { down = true; }); n.addEventListener('click', () => { if (down) select(label(n)); }); }
+    if (mode === 'radio') n.querySelector('input').addEventListener('change', () => select(label(n)));
+    if (mode === 'react') n.querySelector('[data-automation-id="promptOption"]').__reactProps$x = { onClick: () => select(label(n)) };
+  });
+  if (mode === 'keys') {
+    let at = -1;
+    input.__reactProps$x.onKeyDown = (e) => {
+      const rows = [...pop.querySelectorAll('[data-automation-id="promptLeafNode"]')];
+      if (e.key === 'ArrowDown') at = Math.min(at + 1, rows.length - 1);
+      else if (e.key === 'Enter' && at >= 0) select(label(rows[at]));
+      else if (e.key === 'Tab') search(e.target.value);
+    };
+  }
+}
+input.__reactProps$x = { onKeyDown: (e) => { if (e.key === 'Tab' || e.key === 'Enter') search(e.target.value); } };
+input.addEventListener('keydown', (e) => { const m = new URLSearchParams(location.hash.slice(1)).get('mode'); if (m === 'keys') { input.__reactProps$x.onKeyDown(e); return; } if (e.key === 'Enter') search(input.value); });
+// The skills box: exact names are added on Tab; anything else opens a list of matches.
+const SKILLS = ["Java", "JavaScript", "Java EE", "Python (Programming Language)", "TypeScript", "React.js", "Amazon Web Services (AWS)", "Docker", "Kubernetes", "SQL", "PostgreSQL", "Flutter", "Spring Boot", "Machine Learning"];
+const sk = document.getElementById('sk'), skList = document.getElementById('sk-chips');
+// Real Workday draws chips as divs holding a promptOption, and keeps a hidden "N items selected" line.
+function skAdd(t) { skList.insertAdjacentHTML('beforeend', `<div data-automation-id="selectedItem" aria-label="${t}, press delete to clear value"><p data-automation-id="promptOption">${t}</p></div>`); document.querySelector('#msc-2 [data-automation-id="promptAriaInstruction"]').textContent = skList.children.length + ' items selected'; const p = document.querySelector('[data-associated-widget="msc-2"]'); if (p) p.closest('[data-automation-widget]').remove(); }
+sk.__reactProps$x = { onKeyDown: (e) => {
+  if (e.key !== 'Tab') return;
+  const q = e.target.value.toLowerCase();
+  const exact = SKILLS.find((t) => t.toLowerCase() === q);
+  if (exact) return skAdd(exact);
+  const hits = SKILLS.filter((t) => t.toLowerCase().includes(q.split(/[ .]/)[0]));
+  if (!hits.length) return;
+  document.querySelectorAll('[data-associated-widget="msc-2"]').forEach((x) => x.closest('[data-automation-widget]').remove()); // Workday replaces the list on each search
+  const pop = document.createElement('div'); pop.setAttribute('data-automation-widget', 'wd-popup');
+  pop.innerHTML = '<div data-associated-widget="msc-2">' + hits.map((t) => `<div data-automation-id="promptLeafNode"><div data-automation-id="promptOption" data-automation-label="${t}"><input type="radio"><span>${t}</span></div></div>`).join('') + '</div>';
+  document.body.appendChild(pop);
+  pop.querySelectorAll('[data-automation-id="promptLeafNode"]').forEach((n) => n.addEventListener('click', () => skAdd(n.querySelector('[data-automation-id="promptOption"]').getAttribute('data-automation-label'))));
+} };
+window.__state = () => ({ skills: [...skList.children].map((c) => c.textContent), degree: document.getElementById('deg').value, field: list.textContent, popupOpen: !!document.querySelector('[data-automation-widget="wd-popup"]'), picks });
+</script>
+</body></html>

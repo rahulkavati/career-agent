@@ -1,76 +1,150 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128@2x.png" width="96" alt="Career Agent icon" />
+
 # Career Agent
 
-A local-first desktop app for macOS and Windows that finds jobs that fit you, ranks them, checks and tailors your resume, and tracks your applications. There is no account and no server: everything lives on your computer, and AI runs on your own key.
+**A local-first desktop app that finds jobs that fit you, fills in applications, and tracks what comes back.**
+No account, no server: everything stays on your computer, and the AI runs on your own key.
 
-## What works in this build
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-orange.svg)](LICENSE)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows-lightgrey.svg)
+![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20React%2019-blue.svg)
 
-- **First run:** splash, 3 onboarding screens, and a 9-step setup that saves as you go and resumes where you left off.
-- **AI provider (bring your own key):** NVIDIA NIM by default, or any OpenAI-compatible API. The key is stored in the system keychain (macOS Keychain, Windows Credential Manager). It has a connection test, a model choice, and a monthly token limit with usage tracking.
-- **Resume import:** PDF, DOCX, TXT or MD, with live progress. The AI turns the resume into an editable profile.
-- **ATS check:** local rules, so no AI is needed. It checks contact details, multi-column layouts, section headings, date formats, length and measurable results.
-- **Job discovery:** public job-board APIs of Greenhouse, Lever and Ashby. You can add any company by pasting its careers link, and 39 starter companies are included. Boards that no longer exist turn off automatically. Postings that disappear are marked closed.
-- **Matching in two stages:**
-  - Local rules score every job: title, skills, level, location, pay and exclusions.
-  - The AI re-ranks only the top 25 candidates and explains each match with reasons and gaps. Results are cached per profile.
-- **Scheduling:** background scans every 1, 3, 6, 12 or 24 hours, or only when asked. Quiet hours are respected, start times are spread a little, and a sleeping laptop gets one catch-up scan on wake. Closing the window keeps the agent running in the menu bar / system tray.
-- **Today:** strong matches, a pipeline summary, and resume versions waiting for approval.
-- **Jobs:** full-text search (SQLite FTS5) and New / Saved / Applied / Hidden lists. Keyboard: `J`/`K` move, `S` save, `H` hide, `Enter` opens the posting.
-- **Resume tailoring:** the AI rewords existing bullets for one job. Edits that don't match a real bullet are dropped, and new terms that aren't in your profile are flagged for you to check. Nothing is used until you approve it.
-- **Export:** ATS-safe Word files (.docx) in three templates: Classic, Compact and Modern.
-- **Applications tracker:** Applied, Interviewing, Offer, Rejected, Withdrawn.
-- **Notifications:** a daily digest or one per scan.
-- **Data:** export all data as JSON, an activity log, and a link to open the data folder.
-- **Native feel:**
-  - macOS: overlay title bar.
-  - Both platforms: native scrolling, light and dark mode that follow the system, keyboard shortcuts (`⌘/Ctrl 1–5`, `⌘/Ctrl K`, `⌘/Ctrl ,`), reduced-motion support, and fonts bundled for offline use.
+<img src="docs/screenshots/today.png" alt="Today: what needs you, best new matches and how your applications are going" width="900" />
 
-**Not in this build yet:** Gmail, LinkedIn sign-in, the in-app agent browser with autofill, and the assistant chat. The design canvas and design brief cover them.
+</div>
 
-## Run it
+## Why
 
-You need Node 22+ and Rust (stable). On Linux you also need the Tauri system libraries (see `.github/workflows/ci.yml`).
+Job searching means the same work every day: finding roles that actually fit, retyping the same details into every
+application form, and keeping track of who replied. Career Agent does that work on your own machine. It never sends
+your data to a server of its own, and it never presses Submit for you.
+
+## Features
+
+**Find jobs that fit**
+- Searches public job boards: Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Recruitee, Breezy and Workday, plus
+  Hacker News "Who is hiring" posts and community new-grad lists. Add any company by pasting its careers link.
+- Ranks every job in two stages: fast local rules for title, skills, level, years, location, pay, visa sponsorship and
+  security clearance, then an AI check on the shortlist only. Duplicate postings are folded into one.
+- Runs only when you ask, with filters for recency, locations, remote work and visa needs.
+
+**Apply faster, safely**
+- Opens postings in a built-in browser and fills multi-page application forms (Greenhouse, Ashby, Lever, Workday,
+  SmartRecruiters, Workable and more) from your profile and saved answers.
+- Pauses for anything it shouldn't guess (legal questions, consents, sponsorship) and remembers your answers for next
+  time.
+- **Never presses Submit.** You review the page and submit it yourself.
+
+**Resumes**
+- Imports PDF, DOCX, TXT or Markdown into an editable profile.
+- Runs an ATS check with local rules, no AI needed.
+- Tailors truthfully: it rewords your real bullets for one job and flags anything that isn't on your profile.
+- Keeps a resume per target role (for example, one for AI Engineer roles) and exports ATS-safe Word files in several
+  templates.
+
+**Track everything**
+- Applications board and list: Applied, Assessment, Interviewing, Offer, Not moving forward.
+- Optional read-only Gmail sync that files replies under the right application and holds unclear emails for you to
+  decide.
+- A Today dashboard with your streak, reply rate, what needs you and your best new matches.
+- A floating quick-add button: drop any job link onto it from anywhere.
+
+**Your AI, your key**
+- Works with NVIDIA NIM, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, xAI, DeepSeek, Mistral, Together AI,
+  Fireworks, Cerebras, Hugging Face and Perplexity, or any OpenAI-compatible endpoint.
+- The key is stored in your system keychain, with a monthly token limit and usage tracking.
+
+## Screenshots
+
+| Jobs, with why each one fits | Auto-apply pauses for what only you can answer |
+|---|---|
+| ![Jobs](docs/screenshots/jobs.png) | ![Auto-apply](docs/screenshots/auto-apply.png) |
+
+| Applications board | Profile and resumes |
+|---|---|
+| ![Applications](docs/screenshots/applications.png) | ![Profile](docs/screenshots/profile.png) |
+
+| Dark mode | Guided setup |
+|---|---|
+| ![Jobs in dark mode](docs/screenshots/jobs-dark.png) | ![Setup](docs/screenshots/setup.png) |
+
+<sub>Screenshots use the built-in demo data (a fictional candidate and companies).</sub>
+
+## Privacy
+
+- Your profile, resumes, jobs and applications live in one SQLite file in the app's data folder.
+- Your AI key lives only in the system keychain (macOS Keychain, Windows Credential Manager).
+- Network calls go only to public job-board APIs, to the AI provider you choose, to the job sites you open, and to Gmail
+  if you connect it (read-only, with a Google client you create yourself; see [docs/google-oauth.md](docs/google-oauth.md)).
+- The AI receives only what each task needs, such as one job and a short profile summary when ranking.
+
+## Get started
+
+You need [Node.js](https://nodejs.org) 22+ and [Rust](https://rustup.rs) (stable). On Linux you also need the Tauri
+system libraries (see [.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ```bash
+git clone https://github.com/rahulkavati/career-agent.git
+cd career-agent
 npm install
-npm run tauri dev      # desktop app with hot reload
-npm run tauri build    # installers for the current OS
+npm run tauri dev      # run the desktop app with hot reload
+npm run tauri build    # build an installer for your OS
 ```
 
-`npm run dev` alone opens the UI in a browser with sample data, which is handy for design review. Add `?demo=app` or `?demo=setup&step=prefs` to the URL to jump to a screen.
+**Try the interface without installing anything native:** `npm run dev` opens the UI in a browser with demo data. Add
+`?demo=app` to the URL to jump into the app, `?demo=setup&step=prefs` for a setup step, or `&big=1` for a large data set.
+
+On first launch, setup walks you through your resume, what you're looking for, and an AI key. Gmail is optional and can
+be connected later from Applications.
 
 ## Tests
 
 ```bash
-cargo test --manifest-path src-tauri/Cargo.toml   # 16 Rust tests: parsing, matching, ATS, DOCX, scheduling, storage
-npm test                                          # frontend utilities
-npm run typecheck
+npm test                                         # frontend unit tests (Vitest)
+npm run typecheck                                # TypeScript
+cargo test --manifest-path src-tauri/Cargo.toml  # Rust: parsing, matching, ranking, Gmail matching, apply flows, search
+python3 tools/layout-audit/flows.py http://localhost:1420 /tmp/flows   # UI regression checks (Playwright), with npm run dev
+```
+
+The layout and accessibility work is documented in [docs/qa/LAYOUT_QA_REMEDIATION.md](docs/qa/LAYOUT_QA_REMEDIATION.md).
+
+## Project layout
+
+```
+src/                     React + TypeScript interface
+  screens/               Today, Jobs, Applications, Profile, Preferences, Companies, Settings, Setup, Browser
+  components/            shared UI (sheets, folding sections, answers, appearance)
+  lib/api.ts             typed commands (browser demo data in lib/mock.ts)
+src-tauri/src/           Rust core
+  sources.rs, hn.rs      job-board fetchers and link detection
+  matching.rs, rank.rs   local scoring, deduplication and final ranking
+  scan.rs                the search pipeline
+  apply.rs, autofill.js  the auto-apply coordinator and in-page form filler
+  resume.rs, tailor.rs   import, ATS check, Word export, truthful tailoring
+  gmail.rs, mailclass.rs Gmail sync and reply classification
+  ai.rs, providers.rs    AI providers, usage limits, structured answers
+  db.rs, migrations/     SQLite (WAL) with versioned migrations
+tools/                   test portal for multi-page forms, layout audit scripts
 ```
 
 ## Releases
 
-Push a tag like `v0.1.0` and `.github/workflows/release.yml` builds draft releases for macOS (Apple Silicon and Intel) and Windows. Add the Apple signing secrets to sign and notarize macOS builds. Windows builds are unsigned until you add a code-signing certificate.
+Pushing a tag such as `v0.1.0` runs [.github/workflows/release.yml](.github/workflows/release.yml), which builds draft
+releases for macOS (Apple Silicon and Intel) and Windows. Add Apple signing secrets to sign and notarize macOS builds.
 
-## Layout
+## Contributing
 
-```
-src/                 React + TypeScript UI
-  lib/api.ts         typed commands (browser mock in lib/mock.ts)
-  screens/           Onboarding, Setup, Today, Jobs, Resumes, Applications, Settings
-src-tauri/src/
-  commands.rs        everything the UI can call
-  ai.rs              OpenAI-compatible client, usage tracking, JSON validation
-  resume.rs          text extraction, AI parsing, ATS rules, DOCX export
-  sources.rs         Greenhouse / Lever / Ashby fetchers, link detection, salary parsing
-  matching.rs        local scoring and AI re-ranking
-  scan.rs            scan pipeline and schedule rules
-  tailor.rs          truthful tailoring with fact checks
-  secrets.rs         OS keychain
-  db.rs, migrations/ SQLite (WAL) with versioned migrations
-```
+Issues and pull requests are welcome. Please run the tests above before opening a pull request, and keep the two rules
+that make the app trustworthy: data stays on the user's machine, and Career Agent never submits an application by
+itself.
 
-## Privacy
+## License and attribution
 
-- Your profile, resumes, jobs and applications live in one SQLite file in the app data folder.
-- The AI key lives only in the OS keychain.
-- The only network calls go to public job-board APIs and to the AI provider you configured.
-- The AI is sent only what each task needs: resume text when importing, a short profile summary plus one job when ranking or tailoring.
+Career Agent is created by **[Rahul Kavati](https://github.com/rahulkavati)** and released under the
+[Apache License 2.0](LICENSE).
+
+You may use, change and share it, including commercially. If you redistribute it or build on it, keep the
+[LICENSE](LICENSE) and [NOTICE](NOTICE) files, which credit Rahul Kavati as the original author, and say what you
+changed. Third-party code is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

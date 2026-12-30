@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 const PATHS = {
   today: <path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z" />,
@@ -197,4 +197,55 @@ export function MatchRing({ value, size = 44 }: { value: number; size?: number }
 
 export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return <button type="button" role="switch" aria-checked={on} aria-label={label} className="switch" onClick={() => onChange(!on)} />;
+}
+
+/**
+ * A section people can fold away to shorten a long page. Its content stays in the page while closed (so forms keep
+ * their values and checks): when a field inside fails validation, or `error` is set, the section opens and the first
+ * problem gets focus. The open state is remembered per `id`.
+ */
+export function Collapsible({ id, title, summary, defaultOpen = true, error, actions, children, className = "" }: {
+  id: string; title: ReactNode; summary?: ReactNode; defaultOpen?: boolean; error?: boolean; actions?: ReactNode; children: ReactNode; className?: string;
+}) {
+  const key = `fold.${id}`;
+  const [open, setOpenRaw] = useState<boolean>(() => { try { const v = localStorage.getItem(key); return v == null ? defaultOpen : v === "1"; } catch { return defaultOpen; } });
+  const setOpen = (v: boolean) => { setOpenRaw(v); try { localStorage.setItem(key, v ? "1" : "0"); } catch { /* storage unavailable */ } };
+  const body = useRef<HTMLDivElement>(null);
+  const reveal = (target?: Element | null) => {
+    setOpenRaw(true);
+    requestAnimationFrame(() => {
+      const el = (target ?? body.current?.querySelector('[aria-invalid="true"], .error-text, :invalid')) as HTMLElement | null;
+      if (!el) return;
+      el.scrollIntoView({ block: "center" });
+      if (typeof el.focus === "function") el.focus({ preventScroll: true });
+    });
+  };
+  // A problem present when the page opens only unfolds its section; one that appears later (a failed save) also
+  // moves focus to it.
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (error) { if (mounted.current) reveal(); else setOpenRaw(true); }
+    mounted.current = true;
+  }, [error]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    const onInvalid = (e: Event) => reveal(e.target as Element);
+    el.addEventListener("invalid", onInvalid, true);
+    return () => el.removeEventListener("invalid", onInvalid, true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const bodyId = `fold-${id}`;
+  return (
+    <section className={`fold ${open ? "open" : ""} ${className}`}>
+      <div className="fold-head">
+        <button type="button" className="fold-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
+          <span className="fold-chev"><Icon name="chev" size={14} /></span>
+          <span className="fold-title">{title}</span>
+          {!open && summary != null && <span className="fold-summary small sub ellipsis">{summary}</span>}
+        </button>
+        {actions && <div className="fold-actions">{actions}</div>}
+      </div>
+      <div id={bodyId} ref={body} className="fold-body" hidden={!open}>{children}</div>
+    </section>
+  );
 }

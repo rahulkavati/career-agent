@@ -43,9 +43,15 @@ export default function Shell() {
   // Anything that changes an application (Gmail, the apply panel, undo) refreshes every count and button.
   useEffect(() => {
     const a = listen<string>("applications-changed", () => useApp.getState().bumpApps());
-    // Gmail sign-in chosen "in Career Agent's browser": open Google's page there.
-    const g = listen<string>("gmail-auth", (url) => useApp.getState().openBrowser(null, false, url));
-    return () => { void a.then((u) => u()); void g.then((u) => u()); };
+    // From the floating button or ⌘⇧J: open the job, and start Auto-apply when asked.
+    const q = listen<{ jobId: string; apply: boolean; browse?: boolean }>("quick-open", (p) => {
+      const app = useApp.getState();
+      // From the floating button "Save for later" stays on Jobs; a request to view opens the posting.
+      if (p.apply || p.browse) app.openBrowser(p.jobId, !!p.apply);
+      else app.go("jobs", p.jobId);
+      app.bumpApps();
+    });
+    return () => { void a.then((u) => u()); void q.then((u) => u()); };
   }, []);
   const countFor = (v: View) => (v === "jobs" ? counts.jobs : v === "applications" ? counts.apps : v === "companies" ? counts.companies : 0);
   const dotFor = (v: View) => v === "companies" && pendingDiscover > 0;

@@ -38,6 +38,10 @@ export default function BrowserView() {
     setErr(""); setConfirm(false); setUnsure(false);
     try { setRun(await api.applyStart(clearPending)); } catch (e) { setErr(errorText(e)); }
   }, []);
+  // The user says the page open now is this job's application: tie the application to it and carry on.
+  const rightPage = useCallback(async () => {
+    try { await api.applyRebind(); await start(); } catch (e) { setErr(errorText(e)); }
+  }, [start]);
   useEffect(() => {
     if (!browse) return;
     autoStart.current = false;
@@ -224,7 +228,7 @@ export default function BrowserView() {
             {job && <MatchRing value={score(job)} size={40} />}
           </div>
           {jobId && <Phases status={status} />}
-          {jobId && run && <RunCard run={run} report={report} needs={needs.length} filled={filled} total={total} onStop={() => void stop()} />}
+          {jobId && run && <RunCard run={run} report={report} needs={needs.length} filled={filled} total={total} onStop={() => void stop()} onRightPage={() => void rightPage()} />}
           {jobId && status === "needs_input" && aiMode !== "off" && f.some((x) => aiOk(x)) && (
             <button className="btn ai-btn" disabled={aiBusy} onClick={() => void answerWithAi()}>
               {aiBusy ? <><span className="spinner" />Writing answers…</> : <><Icon name="spark" size={14} />Fill {f.filter(aiOk).length === 1 ? "the blank" : `${f.filter(aiOk).length} blanks`} with AI</>}
@@ -350,7 +354,7 @@ function Phases({ status }: { status?: string }) {
   );
 }
 
-function RunCard({ run, report, needs, filled, total, onStop }: { run: ApplyRun; report: FillReport | null; needs: number; filled: number; total: number; onStop: () => void }) {
+function RunCard({ run, report, needs, filled, total, onStop, onRightPage }: { run: ApplyRun; report: FillReport | null; needs: number; filled: number; total: number; onStop: () => void; onRightPage: () => void }) {
   const step = run.stepNo > 0 ? `Step ${run.stepNo}${run.stepTitle ? ` · ${run.stepTitle}` : ""}` : run.stepTitle;
   const by: Record<string, { tone: string; icon: React.ReactNode; title: string; sub?: string }> = {
     checking: { tone: "work", icon: <span className="spinner" style={{ borderTopColor: "#fff" }} />, title: "Checking the page", sub: "Making sure it's this employer's application" },
@@ -359,7 +363,7 @@ function RunCard({ run, report, needs, filled, total, onStop }: { run: ApplyRun;
     needs_login: { tone: "warn", icon: <Icon name="lock" size={15} />, title: "Sign in on the page", sub: run.attention },
     waiting_form: { tone: "idle", icon: <Icon name="clock" size={15} />, title: "Open the application", sub: run.attention },
     needs_input: { tone: "needs", icon: needs || "!", title: "Needs your input", sub: run.attention },
-    blocked: { tone: "bad", icon: <Icon name="alert" size={15} />, title: "Paused: not this application", sub: run.attention },
+    blocked: { tone: "bad", icon: <Icon name="alert" size={15} />, title: `Is this the ${run.employer} application?`, sub: run.attention },
     attention: { tone: "warn", icon: <Icon name="alert" size={15} />, title: "Check the page", sub: run.attention },
     stopped: { tone: "idle", icon: <Icon name="pause" size={15} />, title: "Stopped", sub: run.attention },
     review: { tone: "ok", icon: <Icon name="check" size={16} stroke={2.6} />, title: "Ready for review", sub: run.attention },
@@ -376,6 +380,7 @@ function RunCard({ run, report, needs, filled, total, onStop }: { run: ApplyRun;
           {(run.status === "filling" || run.status === "continuing" || run.status === "checking") && <button className="link small" onClick={onStop}>Stop</button>}
         </div>
         {v.sub && <div className="small">{v.sub}</div>}
+        {run.status === "blocked" && <div className="row" style={{ gap: 8, marginTop: 8 }}><button className="btn btn-sm btn-primary" onClick={onRightPage}>This is the right application</button></div>}
         {run.status === "filling" && report?.state === "running" && <div className="progress" style={{ height: 4, marginTop: 6, borderRadius: 2 }}><div style={{ width: `${(report.i / Math.max(1, report.total)) * 100}%`, borderRadius: 2, transition: "width .3s" }} /></div>}
         {run.status === "needs_input" && total > 0 && <div className="small" style={{ marginTop: 2 }}>{filled} of {total} filled on this step.</div>}
         {run.continues > 0 && run.status !== "confirmed" && <div className="small" style={{ marginTop: 2, opacity: .7 }}>{run.continues} {run.continues === 1 ? "step" : "steps"} done · draft saved on {run.employer}'s portal</div>}

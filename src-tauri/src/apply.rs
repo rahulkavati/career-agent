@@ -84,6 +84,16 @@ pub struct FillField {
     pub options: Vec<String>,
     /// "ai" when the AI wrote this answer.
     pub by: Option<String>,
+    /// Where the fill's own answer came from: "profile", "answer", "section", "custom", or "" when no rule knew the question.
+    pub src: Option<String>,
+    /// The numbered block the field sits in ("Work Experience 2"), if any.
+    pub section: Option<String>,
+    /// The whole answer when `value` is a shortened preview.
+    pub full: Option<String>,
+    /// A known question (profile or Application answers) with nothing saved for it yet.
+    pub empty: bool,
+    /// That question's Application answers key, when it has one.
+    pub akey: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default)]
@@ -145,7 +155,8 @@ pub fn ai_may_answer(f: &FillField) -> bool {
         sponsor|visa|authori[sz]|citizen|immigration|work\s+permit|right\s+to\s+work|
         salary|compensation|pay\s+(expect|range|requirement)|desired\s+pay|wage|
         signature|sign\s+here|certify|attest|acknowledg|i\s+agree|consent|terms|privacy\s+policy|password|
-        extension|\bext\b|country\s+code|phone\s+code|dial(l)?ing\s+code").unwrap();
+        extension|\bext\b|country\s+code|phone\s+code|dial(l)?ing\s+code|
+        address|street|postal|post\s*code|\bzip\b").unwrap();
     !never.is_match(&l)
 }
 
@@ -210,6 +221,57 @@ pub fn employer_matches(seen: &str, expected: &str) -> bool {
     a.is_empty() || b.is_empty() || a.iter().any(|w| b.contains(w))
 }
 
+/// Names a page may give that belong to the job system, not the employer ("Workday", "Careers").
+fn is_platform_name(s: &str) -> bool {
+    let t = s.trim().to_lowercase();
+    let platforms = ["workday", "greenhouse", "lever", "ashby", "icims", "jobvite", "jazzhr", "applytojob", "smartrecruiters", "workable", "taleo", "oracle", "successfactors", "ukg", "ultipro", "adp", "paylocity", "bamboohr", "rippling", "breezy", "recruitee", "teamtailor", "dover", "careers", "jobs", "career site", "job board", "apply"];
+    t.is_empty() || platforms.iter().any(|p| t == *p || t == format!("{p} careers") || t == format!("careers at {p}") || t.starts_with(&format!("{p} ")) && t.split_whitespace().count() <= 2)
+}
+
+/// Hosts of job systems that run applications for many employers.
+const JOB_SYSTEMS: &[&str] = &[
+    "greenhouse.io", "lever.co", "ashbyhq.com", "myworkdayjobs.com", "myworkdaysite.com", "workday.com", "smartrecruiters.com", "workable.com",
+    "icims.com", "jobvite.com", "breezy.hr", "recruitee.com", "applytojob.com", "jazzhr.com", "taleo.net", "successfactors.com", "successfactors.eu",
+    "oraclecloud.com", "ultipro.com", "ukg.net", "paylocity.com", "adp.com", "bamboohr.com", "rippling.com", "dover.com", "teamtailor.com",
+    "pinpointhq.com", "personio.de", "personio.com", "eightfold.ai", "phenompeople.com", "avature.net",
+];
+
+/// The site an address belongs to: "careers.acme.com" and "jobs.acme.com" are both "acme.com".
+pub fn site_of(url_or_origin: &str) -> String {
+    let host = tauri::Url::parse(url_or_origin).ok().and_then(|u| u.host_str().map(str::to_lowercase)).unwrap_or_default();
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return host;
+    }
+    let two = labels[labels.len() - 2..].join(".");
+    // Country domains such as acme.co.uk keep three labels.
+    if labels.len() >= 3 && (["co", "com", "org", "net", "ac", "gov"].contains(&labels[labels.len() - 2]) && labels[labels.len() - 1].len() == 2) {
+        return labels[labels.len() - 3..].join(".");
+    }
+    two
+}
+
+/// After a move to another site: is it still this employer's application? Yes for the employer's own site under
+/// another name (careers.acme.com → jobs.acme.com), and for a job system's page that names this employer in its
+/// address or on the page. Anything else waits for the user to say so.
+pub fn same_application(b: &Binding, company_slug: &str, o: &Obs) -> bool {
+    if site_of(&o.url) == site_of(&b.origin) && !site_of(&o.url).is_empty() {
+        return true;
+    }
+    let host = tauri::Url::parse(&o.url).ok().and_then(|u| u.host_str().map(str::to_lowercase)).unwrap_or_default();
+    if !JOB_SYSTEMS.iter().any(|j| host == *j || host.ends_with(&format!(".{j}"))) {
+        return false;
+    }
+    let addr = o.url.to_lowercase();
+    let slug = company_slug.to_lowercase();
+    let squashed: String = b.employer.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+    let named_in_address = (slug.len() >= 3 && addr.contains(&slug))
+        || (squashed.len() >= 4 && addr.replace(['-', '_', '.'], "").contains(&squashed))
+        || tokens(&b.employer).iter().any(|w| w.len() >= 4 && addr.contains(w.as_str()));
+    let named_on_page = o.employer.as_deref().map(|e| !is_platform_name(e) && !tokens(e).is_empty() && employer_matches(e, &b.employer)).unwrap_or(false);
+    named_in_address || named_on_page
+}
+
 pub fn binding_for(employer: &str, url: &str) -> Binding {
     Binding { employer: employer.to_string(), origin: origin_of(url), tenant: tenant_of(url), posting_ref: ref_of(url).unwrap_or_default() }
 }
@@ -240,7 +302,7 @@ pub fn check(b: &Binding, o: &Obs) -> Verdict {
         let host = origin.split("://").nth(1).unwrap_or(&origin).to_string();
         return Verdict::Wrong(format!("The browser moved to {host}, which isn't {}'s application.", b.employer));
     }
-    if let Some(e) = o.employer.as_deref().filter(|e| !e.trim().is_empty()) {
+    if let Some(e) = o.employer.as_deref().filter(|e| !e.trim().is_empty() && !is_platform_name(e)) {
         if !employer_matches(e, &b.employer) {
             return Verdict::Wrong(format!("This page says it's {e}, not {}.", b.employer));
         }
@@ -583,9 +645,19 @@ impl<P: Page> Engine<P> {
                     self.set(&mut run, "checking", "").await?;
                     continue;
                 }
+                Verdict::Wrong(_) if origin_of(&o.url) != run.binding().origin && same_application(&run.binding(), &self.company_slug, &o) => {
+                    // Apply led to the employer's job system (or another of its own sites): the application lives here now.
+                    let b = binding_for(&run.employer, &o.url);
+                    event(&self.db, &run.id, "moved-site", format!("{} → {}", run.origin, b.origin)).await;
+                    run.origin = b.origin;
+                    run.tenant = b.tenant;
+                    run.posting_ref = b.posting_ref;
+                    save(&self.db, &mut run).await?;
+                    continue;
+                }
                 Verdict::Wrong(why) => {
                     event(&self.db, &run.id, "blocked", format!("{why} {}", o.url)).await;
-                    self.set(&mut run, "blocked", format!("{why} Nothing was filled. Go back to the {} application, then press Resume.", emp)).await?;
+                    self.set(&mut run, "blocked", format!("{why} Nothing was filled. If this is the {emp} application, press “This is the right application”. If not, go back to it and press Resume.")).await?;
                     return Ok(run);
                 }
                 Verdict::Ok => {}
@@ -683,6 +755,7 @@ impl<P: Page> Engine<P> {
             // Ask the AI, once for the whole page, for what the rules left empty (never sensitive questions).
             let mut fields = fields;
             let mut o2 = o2;
+            let mut ai_problem: Option<String> = None;
             if let Some(assist) = &self.assist {
                 let ask = ai_fields(&fields);
                 if !ask.is_empty() {
@@ -711,6 +784,7 @@ impl<P: Page> Engine<P> {
                         Err(e) => {
                             tracing::warn!("AI answers failed: {e}");
                             event(&self.db, &run.id, "ai-failed", e.to_string()).await;
+                            ai_problem = Some(e.to_string());
                         }
                     }
                 }
@@ -728,9 +802,13 @@ impl<P: Page> Engine<P> {
                 event(&self.db, &run.id, "needs-input", what.join(" | ")).await;
                 let n = needs.len();
                 let head = if n > 0 { format!("{n} {} on “{}” need{} you.", if n == 1 { "answer" } else { "answers" }, o2.title(), if n == 1 { "s" } else { "" }) } else { format!("{} flagged “{}”.", emp, o2.title()) };
-                self.set(&mut run, "needs_input", format!("{head} Answer on the page or in the panel, then press Resume.")).await?;
+                // Say why the AI didn't help, so a rejected key or an outage isn't mistaken for "nothing to do".
+                let why = ai_problem.as_deref().map(|e| format!(" The AI couldn't answer: {}", e.trim_end_matches('.'))).map(|s| s + ".").unwrap_or_default();
+                self.set(&mut run, "needs_input", format!("{head}{why} Answer on the page or in the panel, then press Resume.")).await?;
                 return Ok(run);
             }
+            // Whatever you typed yourself on this step is remembered for the next application.
+            crate::learn::remember(&self.db, &fields, &emp).await;
             if o2.continue_text.is_none() {
                 if let Some(s) = &o2.submit_text {
                     // A single-page form: this page is the final review.
@@ -890,7 +968,16 @@ pub async fn apply_start(app: tauri::AppHandle, st: tauri::State<'_, crate::comm
     let (fill_script, resume_name) = crate::browser::fill_script(&app, &st, Some(&job_id)).await?;
     *bs.resume_name.lock().map_err(|_| msg("lock"))? = resume_name;
     let company_slug: String = sqlx::query_scalar("SELECT c.slug FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.id = ?").bind(&job_id).fetch_optional(&st.db).await?.unwrap_or_default();
-    let assist = crate::assist::for_run(&st.db, &st.http, &job_id).await;
+    // AI answers need your key from the system keychain, which may be waiting on a permission prompt (macOS asks
+    // again after an update). Never hold the form for it: without an answer in a few seconds, fill without AI.
+    let assist = match tokio::time::timeout(std::time::Duration::from_secs(8), crate::assist::for_run(&st.db, &st.http, &job_id)).await {
+        Ok(a) => a,
+        Err(_) => {
+            tracing::warn!("keychain didn't answer in time; filling without AI answers");
+            db::log(&st.db, "apply", "Your AI key wasn't available yet (the system may be asking for permission), so this form is filled without AI answers.").await;
+            None
+        }
+    };
     let generation = aps.stop.begin();
     *aps.active.lock().map_err(|_| msg("lock"))? = Some(run.id.clone());
     let engine = Engine { db: st.db.clone(), page: WebviewPage { app: app.clone(), fill_script }, stop: aps.stop.clone(), generation, notify: notifier(&app), timing: Timing::default(), company_slug, assist };
@@ -982,6 +1069,29 @@ pub async fn apply_stop(app: tauri::AppHandle, st: tauri::State<'_, crate::comma
         }
     }
     Ok(())
+}
+
+/// The user says the page open now is this job's application (after a move Career Agent couldn't match on its own).
+/// The application is tied to this page's address from here on; press Resume afterwards.
+#[tauri::command]
+pub async fn apply_rebind(app: tauri::AppHandle, st: tauri::State<'_, crate::commands::AppState>, bs: tauri::State<'_, crate::browser::BrowserState>) -> Result<Run> {
+    use tauri::Manager;
+    let job_id = bs.job.lock().map_err(|_| msg("lock"))?.clone().ok_or_else(|| msg("Open a job's posting first."))?;
+    let w = app.get_webview(crate::browser::LABEL).ok_or_else(|| msg("The browser isn't open."))?;
+    let url = w.url().map_err(|e| msg(e.to_string()))?.to_string();
+    if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") && !url.starts_with("http://localhost") {
+        return Err(msg("This page isn't an application form."));
+    }
+    let mut run = open_run_for_job(&st.db, &job_id).await?.ok_or_else(|| msg("There's no application in progress for this job."))?;
+    let b = binding_for(&run.employer, &url);
+    event(&st.db, &run.id, "user-confirmed-page", format!("{} → {}", run.origin, url)).await;
+    run.origin = b.origin;
+    run.tenant = b.tenant;
+    run.posting_ref = b.posting_ref;
+    run.status = "stopped".into();
+    run.attention = "Press Resume to continue on this page.".into();
+    save(&st.db, &mut run).await?;
+    Ok(run)
 }
 
 /// The open draft for a job, if any.

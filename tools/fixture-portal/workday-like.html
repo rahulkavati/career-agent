@@ -1,0 +1,71 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>My Experience</title></head>
+<body>
+<h2>My Experience</h2>
+<!-- A synthetic page shaped like Workday's "My Experience" step. Fields keep their values in fake React handlers,
+     so the fill has to use them the way it does on the real site. Test data only. -->
+<div id="root">
+  <div data-automation-id="formField-legalName--firstName"><label>First Name*</label><input type="text" id="fn"></div>
+  <div data-automation-id="formField-source"><label>How Did You Hear About Us?*</label>
+    <div data-automation-id="multiSelectContainer" id="src-ms"><input id="src"><ul data-automation-id="selectedItemList"></ul></div></div>
+  <div data-automation-id="formField-degree"><label>Highest degree</label>
+    <button aria-haspopup="listbox" aria-controls="deg-list" id="deg">Select One</button></div>
+  <ul id="deg-list" role="listbox" style="display:none"></ul>
+  <div data-automation-id="formField-contract"><fieldset><legend>Are you open to contract roles?*</legend>
+    <label><input type="radio" name="contract" value="Yes">Yes</label><label><input type="radio" name="contract" value="No">No</label></fieldset></div>
+  <section role="group" id="wx"><h3>Work Experience</h3><button aria-label="Add Work Experience" id="addwx">Add</button></section>
+  <div data-automation-id="formField-resume"><label>Resume</label>
+    <div data-automation-id="file-upload-drop-zone" id="dz">Drop file here</div><input type="file" data-automation-id="file-upload-input-ref" style="display:none"></div>
+</div>
+<script>
+const props = (el, p) => { el.__reactProps$test = p; };
+const state = {};
+// text input: React reads the value on change
+props(document.getElementById('fn'), { onChange: (e) => state.first = e.target.value, onBlur() {} });
+// searchable dropdown: Tab searches and selects the match
+const SOURCES = ['LinkedIn', 'Company Website', 'Indeed', 'Referral'];
+props(document.getElementById('src'), { onKeyDown: (e) => {
+  if (e.key !== 'Tab') return;
+  const q = String(e.target.value).toLowerCase();
+  const hit = SOURCES.find((s) => s.toLowerCase().startsWith(q));
+  if (hit) { document.querySelector('#src-ms ul').innerHTML = '<li>' + hit + '</li>'; state.source = hit; }
+}});
+// simple dropdown: options rendered when opened; choosing works through React's onClick only
+const deg = document.getElementById('deg'), list = document.getElementById('deg-list');
+deg.addEventListener('click', () => {
+  list.innerHTML = ''; list.style.display = 'block'; deg.setAttribute('aria-expanded', 'true');
+  for (const d of ["Bachelor's Degree", "Master's Degree", 'PhD']) {
+    const li = document.createElement('li'); li.setAttribute('role', 'option'); li.innerHTML = '<div>' + d + '</div>';
+    props(li, { onClick: () => { deg.textContent = d; state.degree = d; list.style.display = 'none'; deg.removeAttribute('aria-expanded'); } });
+    list.appendChild(li);
+  }
+});
+// month/year boxes that step with the arrow keys, like Workday's
+function dateBox(label) {
+  const i = document.createElement('input'); i.setAttribute('aria-label', label);
+  i.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp') i.value = String((parseInt(i.value || '0', 10) || 0) + 1); });
+  return i;
+}
+let n = 0;
+document.getElementById('addwx').addEventListener('click', () => {
+  n += 1;
+  const g = document.createElement('div'); g.setAttribute('role', 'group');
+  g.innerHTML = `<h4 id="wx${n}">Work Experience ${n}</h4>
+    <div data-automation-id="formField-jobTitle"><label>Job Title*</label><input type="text"></div>
+    <div data-automation-id="formField-companyName"><label>Company*</label><input type="text"></div>
+    <div data-automation-id="formField-currentlyWorkHere"><label><input type="checkbox">I currently work here</label></div>
+    <div data-automation-id="formField-startDate"><label>From*</label><div data-automation-id="dateInputWrapper"></div></div>
+    <div data-automation-id="formField-roleDescription"><label>Role Description</label><textarea></textarea></div>`;
+  const w = g.querySelector('[data-automation-id="dateInputWrapper"]'); w.append(dateBox('Month'), dateBox('Year'));
+  document.getElementById('wx').appendChild(g);
+  const b = document.getElementById('addwx'); b.textContent = 'Add Another'; b.setAttribute('aria-label', 'Add Another Work Experience');
+});
+// drop zone: React's onDrop takes the file
+props(document.getElementById('dz'), { onDrop: (e) => {
+  const f = e.dataTransfer.files[0];
+  const ok = document.createElement('div'); ok.setAttribute('data-automation-id', 'file-upload-successful'); ok.textContent = f.name;
+  document.getElementById('dz').parentElement.appendChild(ok); state.file = f.name;
+}});
+window.__state = state;
+</script>
+</body></html>

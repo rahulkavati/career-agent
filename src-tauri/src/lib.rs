@@ -1,3 +1,5 @@
+mod mail_corpus;
+mod search_eval;
 mod ai;
 mod apply;
 mod assist;
@@ -8,6 +10,10 @@ mod commands;
 mod db;
 mod error;
 mod hn;
+mod learn;
+mod quick;
+mod snapshot;
+mod devbridge;
 mod matching;
 mod gmail;
 mod mailclass;
@@ -58,17 +64,33 @@ fn show_main(app: &AppHandle) {
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Career Agent", true, None::<&str>)?;
+    let quick = MenuItem::with_id(app, "quick", "Apply to a job link…", true, Some("CmdOrCtrl+Shift+J"))?;
+    let bubble = MenuItem::with_id(app, "bubble", "Show or hide floating button", true, None::<&str>)?;
     let scan = MenuItem::with_id(app, "scan", "Find jobs now", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause or resume agent", true, None::<&str>)?;
+    let snap = MenuItem::with_id(app, "snapshot", "Save page structure (for debugging)", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Career Agent", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &scan, &pause, &sep, &quit])?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&open, &quick, &bubble, &sep2, &scan, &pause, &snap, &sep, &quit])?;
     let mut tray = TrayIconBuilder::with_id("main").tooltip("Career Agent").menu(&menu).show_menu_on_left_click(false);
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
     tray.on_menu_event(|app, e| match e.id.as_ref() {
         "open" => show_main(app),
+        "quick" => quick_apply_shortcut(app),
+        "bubble" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let st = app.state::<AppState>();
+                if let Ok(s) = scan::settings(&st.db).await {
+                    let show = s.ui.hide_bubble;
+                    quick::set_bubble(&app, show);
+                    let _ = commands::update_settings(&app, &st.db, |s| s.ui.hide_bubble = !show).await;
+                }
+            });
+        }
         "scan" => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -86,6 +108,17 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                 }
             });
         }
+        "snapshot" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let text = match snapshot::save_page_structure(app.clone()).await {
+                    Ok(path) => format!("Saved the page structure to {path}"),
+                    Err(e) => e.to_string(),
+                };
+                use tauri_plugin_notification::NotificationExt;
+                let _ = app.notification().builder().title("Career Agent").body(text).show();
+            });
+        }
         "quit" => app.exit(0),
         _ => {}
     })
@@ -96,6 +129,29 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     })
     .build(app)?;
     Ok(())
+}
+
+/// ⌘⇧J (or the menu item): in a browser, apply to the page that's open there; anywhere else, open the floating
+/// button's panel to paste or drop a link.
+fn quick_apply_shortcut(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let tabs = quick::browser_tabs().await.unwrap_or_default();
+        if let Some(t) = tabs.iter().find(|t| t.front) {
+            let st = app.state::<AppState>();
+            match quick::add_from_link(&st.db, &st.http, &t.url).await {
+                Ok(j) => {
+                    let _ = tauri::Emitter::emit(&app, "jobs-changed", ());
+                    let _ = quick::quick_open(app.clone(), j.job_id, true).await;
+                    return;
+                }
+                Err(e) => tracing::warn!("quick apply from the browser failed: {e}"),
+            }
+        }
+        quick::set_bubble(&app, true);
+        let _ = quick::bubble_expand(app.clone(), true);
+        let _ = tauri::Emitter::emit_to(&app, "bubble", "bubble-open", ());
+    });
 }
 
 /// Checks once a minute whether a scheduled scan is due. Missed scans while asleep become one catch-up scan.
@@ -126,6 +182,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(commands::Previews::default())
         .manage(browser::BrowserState::default())
         .manage(apply::ApplyState::default())
@@ -177,6 +234,28 @@ pub fn run() {
                 import_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             });
             build_tray(app)?;
+            devbridge::start(app.handle().clone());
+            commands::start_gmail_autosync(app.handle().clone());
+            // The floating button, unless hidden; and ⌘⇧J from anywhere.
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let st = handle.state::<AppState>();
+                    let hidden = scan::settings(&st.db).await.map(|s| s.ui.hide_bubble).unwrap_or(false);
+                    if !hidden {
+                        let h = handle.clone();
+                        let _ = handle.run_on_main_thread(move || quick::set_bubble(&h, true));
+                    }
+                });
+                use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+                if let Err(e) = app.global_shortcut().on_shortcut("CmdOrCtrl+Shift+J", |app, _sc, ev| {
+                    if ev.state() == ShortcutState::Pressed {
+                        quick_apply_shortcut(app);
+                    }
+                }) {
+                    tracing::warn!("couldn't register ⌘⇧J: {e}");
+                }
+            }
             // Jobs whose scores are out of date (after an update, or a day later) are rescored locally at startup,
             // so the top 100 is ready without waiting for the next scan. No network, no AI.
             let handle = app.handle().clone();
@@ -240,6 +319,14 @@ pub fn run() {
             commands::gmail_status,
             commands::gmail_set_client,
             commands::gmail_connect,
+            commands::gmail_cancel,
+            quick::quick_add,
+            snapshot::save_page_structure,
+            quick::quick_open,
+            quick::browser_tabs,
+            quick::bubble_show,
+            quick::bubble_expand,
+            commands::gmail_clear_client,
             commands::gmail_disconnect,
             commands::gmail_sync,
             commands::emails_held,
@@ -298,6 +385,7 @@ pub fn run() {
             browser::autofill_stop,
             apply::apply_start,
             apply::apply_stop,
+            apply::apply_rebind,
             apply::apply_ai_answer,
             apply::apply_check_page,
             apply::apply_run_for_job,

@@ -3,6 +3,8 @@
 cd "$(dirname "$0")"
 [ -f "$HOME/.cargo/env" ] && source "$HOME/.cargo/env"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin:$PATH"
+# Career Agent's Google client for Gmail (see docs/google-oauth.md). Not committed.
+[ -f google-client.env ] && { set -a; source google-client.env; set +a; }
 pkill -f "target/debug/career-agent" 2>/dev/null
 pkill -f "Career Agent.app/Contents/MacOS/career-agent" 2>/dev/null
 sleep 1

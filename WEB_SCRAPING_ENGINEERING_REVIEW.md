@@ -39,12 +39,12 @@ Local matching and optional AI reranking
 
 Relevant implementation:
 
-- Provider endpoints and dispatch: [sources.rs:30](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:30)
-- Provider parsing: [sources.rs:71](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:71)
-- Job upsert and identity: [scan.rs:37](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:37)
-- Concurrent scan execution: [scan.rs:173](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:173)
-- HN discovery: [scan.rs:141](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:141)
-- HN parsing: [hn.rs:29](/Users/rahulkavati/github/career-agent-source/src-tauri/src/hn.rs:29)
+- Provider endpoints and dispatch: [sources.rs:30](src-tauri/src/sources.rs:30)
+- Provider parsing: [sources.rs:71](src-tauri/src/sources.rs:71)
+- Job upsert and identity: [scan.rs:37](src-tauri/src/scan.rs:37)
+- Concurrent scan execution: [scan.rs:173](src-tauri/src/scan.rs:173)
+- HN discovery: [scan.rs:141](src-tauri/src/scan.rs:141)
+- HN parsing: [hn.rs:29](src-tauri/src/hn.rs:29)
 
 ## Strengths
 
@@ -64,9 +64,9 @@ Relevant implementation:
 
 Evidence:
 
-- Fetching a successful HTTP response produces a vector of parsed jobs: [sources.rs:43](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:43)
+- Fetching a successful HTTP response produces a vector of parsed jobs: [sources.rs:43](src-tauri/src/sources.rs:43)
 - A parser can return an empty vector when expected fields are missing or the provider schema changes.
-- The scan closes jobs not seen in the response: [scan.rs:188](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:188), [scan.rs:193](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:193)
+- The scan closes jobs not seen in the response: [scan.rs:188](src-tauri/src/scan.rs:188), [scan.rs:193](src-tauri/src/scan.rs:193)
 
 Impact:
 
@@ -85,7 +85,7 @@ Status: Verified statically.
 
 ### P1 — CA-SCRAPE-P1-001: No source retry, backoff, or rate-limit policy
 
-Evidence: [sources.rs:43](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:43) performs one request per source. The AI client has retry logic, but source adapters do not.
+Evidence: [sources.rs:43](src-tauri/src/sources.rs:43) performs one request per source. The AI client has retry logic, but source adapters do not.
 
 Missing behavior:
 
@@ -103,7 +103,7 @@ Status: Verified statically.
 
 ### P1 — CA-SCRAPE-P1-002: Pagination is not implemented as a provider capability
 
-Evidence: SmartRecruiters is configured with a fixed `limit=100`: [sources.rs:36](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:36).
+Evidence: SmartRecruiters is configured with a fixed `limit=100`: [sources.rs:36](src-tauri/src/sources.rs:36).
 
 Impact: companies with more than 100 postings may be silently truncated. The current architecture has no general cursor/page abstraction.
 
@@ -114,7 +114,7 @@ Status: Verified statically.
 
 ### P1 — CA-SCRAPE-P1-003: Provider response schemas are not validated
 
-Evidence: parsers directly read untyped `serde_json::Value` fields, for example Greenhouse: [sources.rs:71](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:71).
+Evidence: parsers directly read untyped `serde_json::Value` fields, for example Greenhouse: [sources.rs:71](src-tauri/src/sources.rs:71).
 
 Impact: upstream schema changes degrade into empty strings or empty job lists rather than explicit adapter failures.
 
@@ -132,8 +132,8 @@ Status: Verified statically.
 
 Evidence:
 
-- The shared model contains only basic fields: [sources.rs:9](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:9)
-- SmartRecruiters stores an empty description: [sources.rs:175](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:175)
+- The shared model contains only basic fields: [sources.rs:9](src-tauri/src/sources.rs:9)
+- SmartRecruiters stores an empty description: [sources.rs:175](src-tauri/src/sources.rs:175)
 
 Missing or weakly normalized fields:
 
@@ -154,7 +154,7 @@ Status: Verified statically.
 
 ### P1 — CA-SCRAPE-P1-005: Cross-source duplicate detection is limited
 
-Evidence: primary job identity is `source:company_id:external_id`: [scan.rs:45](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:45).
+Evidence: primary job identity is `source:company_id:external_id`: [scan.rs:45](src-tauri/src/scan.rs:45).
 
 This does not merge:
 
@@ -172,9 +172,9 @@ Status: Verified statically.
 
 Evidence:
 
-- The current HN thread search uses `hitsPerPage=10`: [hn.rs:29](/Users/rahulkavati/github/career-agent-source/src-tauri/src/hn.rs:29)
-- HN job stories are capped at 80 and individual failed fetches are ignored: [hn.rs:81](/Users/rahulkavati/github/career-agent-source/src-tauri/src/hn.rs:81)
-- Company, title, and location are inferred with regular expressions and title conventions: [hn.rs:40](/Users/rahulkavati/github/career-agent-source/src-tauri/src/hn.rs:40)
+- The current HN thread search uses `hitsPerPage=10`: [hn.rs:29](src-tauri/src/hn.rs:29)
+- HN job stories are capped at 80 and individual failed fetches are ignored: [hn.rs:81](src-tauri/src/hn.rs:81)
+- Company, title, and location are inferred with regular expressions and title conventions: [hn.rs:40](src-tauri/src/hn.rs:40)
 
 Impact: useful discovery signal, but lower precision and completeness than ATS-originated data.
 
@@ -185,7 +185,7 @@ Status: Verified statically.
 
 ### P2 — CA-SCRAPE-P2-001: HTML parsing uses regular expressions
 
-Evidence: [sources.rs:226](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:226).
+Evidence: [sources.rs:226](src-tauri/src/sources.rs:226).
 
 Impact: malformed HTML, nested markup, tables, hidden elements, scripts, and provider-specific formatting can be normalized incorrectly.
 
@@ -196,7 +196,7 @@ Status: Verified statically.
 
 ### P2 — CA-SCRAPE-P2-002: Salary extraction is narrow and lacks confidence
 
-Evidence: [sources.rs:240](/Users/rahulkavati/github/career-agent-source/src-tauri/src/sources.rs:240).
+Evidence: [sources.rs:240](src-tauri/src/sources.rs:240).
 
 The parser primarily handles explicit ranges such as `$185k–$230k` and does not model hourly/monthly/annual periods or uncertainty.
 
@@ -225,7 +225,7 @@ Status: Verified statically.
 
 ### P2 — CA-SCRAPE-P2-004: The scanner has no source-specific concurrency or politeness model
 
-Evidence: normal sources share a global semaphore of six: [scan.rs:180](/Users/rahulkavati/github/career-agent-source/src-tauri/src/scan.rs:180). HN job-story fetching launches up to 80 tasks: [hn.rs:84](/Users/rahulkavati/github/career-agent-source/src-tauri/src/hn.rs:84).
+Evidence: normal sources share a global semaphore of six: [scan.rs:180](src-tauri/src/scan.rs:180). HN job-story fetching launches up to 80 tasks: [hn.rs:84](src-tauri/src/hn.rs:84).
 
 Impact: concurrency may be acceptable for some APIs but excessive for others, and there is no host-level rate control or adaptive behavior.
 

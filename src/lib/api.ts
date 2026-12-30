@@ -6,9 +6,12 @@ import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export interface Experience { title: string; company: string; location: string; start: string; end: string; bullets: string[] }
-export interface Education { school: string; degree: string; field: string; end: string }
+export interface Education { school: string; degree: string; field: string; start?: string; end: string; gpa?: string; coursework?: string }
+export interface Project { name: string; subtitle?: string; link?: string; tech?: string; bullets: string[] }
+export interface Publication { title: string; venue?: string; note?: string; link?: string }
+export interface SkillGroup { name: string; items: string[] }
 export interface Profile {
-  name: string; email: string; phone: string; location: string; links: string[]; headline: string; summary: string;
+  name: string; email: string; phone: string; location: string; address?: string; postal?: string; links: string[]; projects?: Project[]; publications?: Publication[]; skillGroups?: SkillGroup[]; headline: string; summary: string;
   yearsExperience: number; skills: string[]; experience: Experience[]; education: Education[];
 }
 export interface AiProvider { id: string; name: string; baseUrl: string; keyUrl: string; keyHint: string }
@@ -18,7 +21,7 @@ export interface Preferences { roles: string[]; locations: string[]; remoteOk: b
   results: number; maxYears: number | null; useAi: boolean; sources: string[]; customRoles: string[] }
 export interface RoleSuggestion { name: string; postings: number; kind: "mine" | "postings" | "common" }
 export interface AgentRules { frequency: string; quietStart: number; quietEnd: number; prepareThreshold: number; submitMode: string; notify: string; paused: boolean }
-export interface UiSettings { theme: "system" | "light" | "dark"; accent: string; density: string; jobsView: "card" | "list"; appearanceChosen: boolean; sidebarCollapsed?: boolean }
+export interface UiSettings { theme: "system" | "light" | "dark"; accent: string; density: string; jobsView: "card" | "list"; appearanceChosen: boolean; sidebarCollapsed?: boolean; hideBubble?: boolean }
 export interface RoleResume { role: string; resumeId: string | null; template: string }
 export interface Settings {
   onboardingDone: boolean; setupStep: string; setupComplete: boolean; skippedSteps: string[];
@@ -60,10 +63,13 @@ export interface Application {
   location: string; stageAt: string; source: "app" | "email" | "manual" | string; lastEvent: string | null; lastEventAt: string | null; emails: number; canUndo: boolean;
 }
 export interface AppEvent { id: number; at: string; kind: string; title: string; detail: string; emailId: string | null; source: string }
-export interface GmailSettings { clientId: string; email: string; lastSync: string | null; unclear: string }
-export interface GmailStatus { clientSet: boolean; connected: boolean; email: string; lastSync: string | null; unclear: string; held: number; read: number }
+export interface GmailSettings { clientId: string; email: string; lastSync: string | null; unclear: string; needsReconnect?: boolean }
+/** state: "setup" no Google client, "off" ready to connect, "on" reading, "reconnect" Google stopped the permission. */
+export interface GmailStatus { state: "setup" | "off" | "on" | "reconnect"; client: "" | "built-in" | "own"; unverified: boolean; connecting: boolean; email: string; lastSync: string | null; lastError?: string | null; lastAttempt?: string | null; unclear: string; held: number; read: number }
+export const gmailOn = (g: GmailStatus | null | undefined) => !!g && (g.state === "on" || g.state === "reconnect");
 export interface SyncReport { checked: number; updated: number; added: number; held: number; ignored: number }
-export interface HeldEmail { id: string; fromName: string; fromAddr: string; subject: string; snippet: string; receivedAt: string; kind: string | null; company: string | null; role: string | null; aiNote: string | null }
+export interface AppChoice { id: string; title: string; status: string }
+export interface HeldEmail { id: string; fromName: string; fromAddr: string; subject: string; snippet: string; receivedAt: string; kind: string | null; company: string | null; role: string | null; aiNote: string | null; holdReason: string | null; choices: AppChoice[] }
 export interface EmailView { id: string; fromName: string; fromAddr: string; subject: string; body: string; receivedAt: string; threadId: string }
 export interface ScanProgress {
   scanId: number; running: boolean; companiesTotal: number; companiesChecked: number; jobsFound: number; newJobs: number;
@@ -109,8 +115,19 @@ export function listen<T>(event: string, cb: (payload: T) => void): Promise<Unli
   return Promise.resolve(() => { set.delete(cb as (p: unknown) => void); });
 }
 
+export interface QuickJob { jobId: string; company: string; title: string; url: string; existing: boolean; status: string | null }
+export interface BrowserTab { browser: string; url: string; title: string; front: boolean }
+
 export const api = {
   bootstrap: () => call<Bootstrap>("app_bootstrap"),
+  /** A job from any link (pasted, dropped, or a browser tab): added to Career Agent, or found if it's already here. */
+  quickAdd: (url: string) => call<QuickJob>("quick_add", { url }),
+  /** Brings Career Agent forward on the job; with apply, Auto-apply starts there. */
+  quickOpen: (jobId: string, apply: boolean) => call<void>("quick_open", { jobId, apply }),
+  /** The page open in each running browser (Mac; asks macOS for permission once per browser). */
+  browserTabs: () => call<BrowserTab[]>("browser_tabs"),
+  bubbleShow: (show: boolean) => call<void>("bubble_show", { show }),
+  bubbleExpand: (open: boolean) => call<void>("bubble_expand", { open }),
   saveSettings: (settings: Settings) => call<Settings>("save_settings", { settings }),
   setAiKey: (key: string) => call<void>("set_ai_key", { key }),
   clearAiKey: () => call<void>("clear_ai_key"),
@@ -140,9 +157,12 @@ export const api = {
   addApplication: (company: string, title: string, url: string, status: string) => call<void>("application_add", { company, title, url, status }),
   appNote: (id: string, note: string) => call<void>("application_note", { id, note }),
   gmailStatus: () => call<GmailStatus>("gmail_status"),
-  gmailSetClient: (clientId: string, clientSecret: string) => call<void>("gmail_set_client", { clientId, clientSecret }),
-  /** inApp: Google's page opens in Career Agent's browser, so the Google sign-in stays there for career sites too. */
-  gmailConnect: (inApp = false) => call<string>("gmail_connect", { inApp }),
+  /** The JSON file Google Cloud gives for a Desktop OAuth client (advanced: use your own client). */
+  gmailSetClient: (json: string) => call<void>("gmail_set_client", { json }),
+  gmailClearClient: () => call<void>("gmail_clear_client"),
+  /** Opens Google's permission page in the default browser; resolves with the Gmail address once granted. */
+  gmailConnect: (hint?: string) => call<string>("gmail_connect", { hint: hint ?? null }),
+  gmailCancel: () => call<void>("gmail_cancel"),
   googleSession: () => call<boolean>("google_session"),
   /** Google accounts signed in to Career Agent's browser (asked of Google, using that browser's sign-in). */
   googleAccounts: () => call<{ email: string }[]>("google_accounts"),
@@ -156,7 +176,7 @@ export const api = {
   gmailSync: () => call<SyncReport>("gmail_sync"),
   emailsHeld: () => call<HeldEmail[]>("emails_held"),
   emailGet: (id: string) => call<EmailView>("email_get", { id }),
-  emailDecide: (id: string, kind: string, company?: string) => call<void>("email_decide", { id, kind, company: company ?? null }),
+  emailDecide: (id: string, kind: string, company?: string, applicationId?: string) => call<void>("email_decide", { id, kind, company: company ?? null, applicationId: applicationId ?? null }),
   emailAskAi: (ids: string[]) => call<number>("email_ask_ai", { ids }),
   scanStatus: () => call<ScanStatus>("scan_status"),
   jobs: (tab: string, search?: string) => call<Job[]>("jobs_list", { query: { tab, search: search || null, limit: 1500 } }),
@@ -192,6 +212,8 @@ export const api = {
   autofillFocus: (id: string) => call<void>("autofill_focus", { id }),
   autofillStop: () => call<void>("autofill_stop"),
   /** Starts or resumes the multi-page application for the job open in the browser. */
+  /** The page open now is this job's application (after a move Career Agent couldn't match itself). */
+  applyRebind: () => call<unknown>("apply_rebind"),
   applyStart: (clearPending = false) => call<ApplyRun>("apply_start", { clearPending }),
   applyStop: () => call<void>("apply_stop"),
   /** Answers this page's open questions with AI (never identity, work authorization, pay or consent). */

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { api, type AtsReport, type Change, type Education, type Experience, type OriginalFile, type Profile, type ResumeRow } from "../lib/api";
+import { useSectionScroll } from "../lib/scroll";
+import { api, type AtsReport, type Change, type Education, type Experience, type OriginalFile, type Profile, type Project, type Publication, type ResumeRow } from "../lib/api";
 import { useApp } from "../lib/store";
 import { ago } from "../lib/format";
 import { OWN_FILE, templateName, templates, thumb } from "../lib/resumeDoc";
 import type { DocTemplate } from "../vendor/resume-docs";
-import { Chips, Empty, Icon, Logo, Tag, severityLabel, severityTone, type IconName } from "../components/ui";
+import { Chips, Collapsible, Empty, Icon, Logo, Tag, severityLabel, severityTone, type IconName } from "../components/ui";
 import { AnswersTab } from "../components/Answers";
 import { ResumeEditor } from "../components/ResumeEditor";
 import { TemplateGallery } from "../components/TemplateGallery";
@@ -12,6 +13,8 @@ import { AutoTextarea, LocationField } from "../components/fields";
 import { FormGroup, FormRow, Sheet } from "../components/Sheet";
 
 type Tab = "profile" | "resumes" | "answers";
+
+const EXP_PREVIEW = 3, CONTACT_PREVIEW = 3, SKILL_PREVIEW = 24;
 
 function strength(p: Profile): { pct: number; tips: { done: boolean; text: string; fix: string }[] } {
   const tips = [
@@ -32,12 +35,18 @@ const isPresent = (end: string) => /present|current|now/i.test(end);
 export default function ProfileView() {
   const { update, fail, toast, setPhase } = useApp();
   const [tab, setTab] = useState<Tab>("profile");
+  const [expAll, setExpAll] = useState(false);
+  const [doneShown, setDoneShown] = useState(false);
+  const [contactsAll, setContactsAll] = useState(false);
+  const [skillsAll, setSkillsAll] = useState(false);
+  // Each tab keeps its own place: coming back to a tab returns to where it was left.
+  const tabBody = useSectionScroll<HTMLDivElement>(tab, { remember: true });
   const [p, setP] = useState<Profile | null>(null);
   const [rows, setRows] = useState<ResumeRow[] | null>(null);
   const [original, setOriginal] = useState<OriginalFile | null>(null);
   const [ats, setAts] = useState<AtsReport | null>(null);
   const [list, setList] = useState<DocTemplate[] | null>(null);
-  const [sheet, setSheet] = useState<{ kind: "basics" | "summary" | "skills" } | { kind: "exp" | "edu"; index: number } | null>(null);
+  const [sheet, setSheet] = useState<{ kind: "basics" | "summary" | "skills" } | { kind: "exp" | "edu" | "proj" | "pub"; index: number } | null>(null);
 
   const load = useCallback(async () => {
     const [prof, r, o] = await Promise.all([api.getProfile(), api.resumes(), api.originalResume().catch(() => null)]);
@@ -75,26 +84,33 @@ export default function ProfileView() {
         <span className="grow" style={{ display: "flex", justifyContent: "flex-end" }}><button className="btn" onClick={reimport}><Icon name="upload" size={14} />Re-import resume</button></span>
       </div>
 
+      <div ref={tabBody}>
       {tab === "profile" && (
         <div className="profile-grid">
           <aside className="id-card">
-            <section className="card card-pad stack" style={{ alignItems: "center", textAlign: "center", gap: 10, paddingTop: 24 }}>
+            <section className="card card-pad stack id-main" style={{ gap: 10 }}>
               <StrengthRing pct={st.pct} name={p.name} />
               <div>
                 <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: "-0.02em" }} className="selectable">{p.name || "Your name"}</div>
                 <div className="small" style={{ color: "var(--text-2)" }}>{p.headline || "Add your current title"}</div>
               </div>
               <button className="btn btn-sm btn-soft" onClick={() => setSheet({ kind: "basics" })}><Icon name="edit" size={12} />Edit details</button>
-              <div className="stack" style={{ gap: 9, alignSelf: "stretch", textAlign: "left", borderTop: "1px solid var(--line-soft)", paddingTop: 14, marginTop: 4 }}>
-                {p.location && <div className="contact-row"><Icon name="pin" size={14} /><span className="ellipsis">{p.location}</span></div>}
-                {p.email && <div className="contact-row"><Icon name="mail" size={14} /><span className="ellipsis selectable">{p.email}</span></div>}
-                {p.phone && <div className="contact-row"><Icon name="phone" size={14} /><span className="ellipsis selectable">{p.phone}</span></div>}
-                {p.links.map((l) => <div key={l} className="contact-row"><Icon name={linkIcon(l)} size={14} /><span className="ellipsis selectable">{l.replace(/^https?:\/\/(www\.)?/, "")}</span></div>)}
+              <div className="stack id-contacts" style={{ gap: 9 }}>
+                {(() => {
+                  // Long contact lists fold after three, so the identity card stays short.
+                  const rows = [
+                    p.location && <div key="loc" className="contact-row"><Icon name="pin" size={14} /><span className="ellipsis">{p.location}</span></div>,
+                    p.email && <div key="mail" className="contact-row"><Icon name="mail" size={14} /><span className="ellipsis selectable">{p.email}</span></div>,
+                    p.phone && <div key="tel" className="contact-row"><Icon name="phone" size={14} /><span className="ellipsis selectable">{p.phone}</span></div>,
+                    ...p.links.map((l) => <div key={l} className="contact-row"><Icon name={linkIcon(l)} size={14} /><span className="ellipsis selectable">{l.replace(/^https?:\/\/(www\.)?/, "")}</span></div>),
+                  ].filter(Boolean);
+                  return <>{contactsAll ? rows : rows.slice(0, CONTACT_PREVIEW)}{rows.length > CONTACT_PREVIEW && <button className="link small contact-more" aria-expanded={contactsAll} onClick={() => setContactsAll(!contactsAll)}>{contactsAll ? "Show fewer" : `Show ${rows.length - CONTACT_PREVIEW} more`}</button>}</>;
+                })()}
               </div>
             </section>
-            <section className="card card-pad">
-              <div className="row" style={{ marginBottom: 8 }}><span className="grow" style={{ fontWeight: 650 }}>Profile strength</span><span className="num" style={{ fontWeight: 700, color: "var(--accent-text)" }}>{st.pct}%</span></div>
-              {st.tips.map((t) => (
+            <section className="card card-pad id-strength">
+              <Collapsible id="profile.strength" title={<>Profile strength <span className="num" style={{ color: "var(--accent-text)" }}>{st.pct}%</span></>} summary={`${st.tips.filter((t) => !t.done).length} to improve`} defaultOpen={st.tips.some((t) => !t.done)}>
+              {st.tips.filter((t) => doneShown || !t.done).map((t) => (
                 <button key={t.text} className="row" disabled={t.done} onClick={() => setSheet(t.fix === "experience" ? { kind: "exp", index: Math.max(0, p.experience.findIndex((e) => e.bullets.length < 2)) } : t.fix === "education" ? { kind: "edu", index: -1 } : { kind: t.fix as "basics" | "summary" | "skills" })}
                   style={{ width: "100%", gap: 8, padding: "6px 0", border: 0, background: "none", textAlign: "left", cursor: t.done ? "default" : "pointer", color: t.done ? "var(--muted)" : "var(--text)", fontSize: 13 }}>
                   <span style={{ color: t.done ? "var(--green)" : "var(--accent-text)", display: "flex" }}><Icon name={t.done ? "check" : "plus"} size={14} stroke={2.2} /></span>
@@ -102,21 +118,21 @@ export default function ProfileView() {
                   {!t.done && <Icon name="forward" size={13} />}
                 </button>
               ))}
+              {st.tips.some((t) => t.done) && <button className="link small" style={{ marginTop: 4 }} aria-expanded={doneShown} onClick={() => setDoneShown(!doneShown)}>{doneShown ? "Hide completed" : `Show ${st.tips.filter((t) => t.done).length} completed`}</button>}
+              </Collapsible>
             </section>
           </aside>
 
           <div>
-            <section className="sec">
-              <div className="sec-head"><h2 className="grow">About</h2><button className="link small" onClick={() => setSheet({ kind: "summary" })}>Edit</button></div>
+            <Collapsible id="profile.about" className="sec" title="About" summary={p.summary ? p.summary.slice(0, 120) : "Not written yet"} actions={<button className="link small" onClick={() => setSheet({ kind: "summary" })}>Edit</button>}>
               <button className="card card-pad" onClick={() => setSheet({ kind: "summary" })} style={{ width: "100%", textAlign: "left", cursor: "pointer", font: "inherit", color: "inherit" }}>
                 <p className="selectable" style={{ color: p.summary ? "var(--text-2)" : "var(--muted)", fontSize: 14, whiteSpace: "pre-wrap", lineHeight: 1.65 }}>{p.summary || "Add a two or three line summary of what you do best. It helps recruiters and matching."}</p>
               </button>
-            </section>
+            </Collapsible>
 
-            <section className="sec">
-              <div className="sec-head"><h2 className="grow">Experience</h2><span className="small sub">{p.experience.length} role{p.experience.length === 1 ? "" : "s"}</span></div>
+            <Collapsible id="profile.exp" className="sec" title="Experience" summary={`${p.experience.length} role${p.experience.length === 1 ? "" : "s"}${p.experience[0] ? ` · ${p.experience[0].title} at ${p.experience[0].company}` : ""}`} actions={<span className="small sub">{p.experience.length} role{p.experience.length === 1 ? "" : "s"}</span>}>
               <div className="group">
-                {p.experience.map((e, i) => (
+                {(expAll ? p.experience : p.experience.slice(0, EXP_PREVIEW)).map((e, i) => (
                   <button key={i} className="group-row" style={{ alignItems: "flex-start", padding: "14px 14px" }} onClick={() => setSheet({ kind: "exp", index: i })}>
                     <Logo name={e.company || "?"} size={40} />
                     <div className="grow" style={{ minWidth: 0 }}>
@@ -129,47 +145,80 @@ export default function ProfileView() {
                     <span className="chev" style={{ paddingTop: 10 }}><Icon name="forward" size={15} /></span>
                   </button>
                 ))}
+                {p.experience.length > EXP_PREVIEW && <button className="group-row add-row" aria-expanded={expAll} onClick={() => setExpAll(!expAll)}><Icon name={expAll ? "up" : "chev"} size={16} />{expAll ? "Show fewer" : `Show all ${p.experience.length} roles`}</button>}
                 <button className="group-row add-row" onClick={() => setSheet({ kind: "exp", index: -1 })}><Icon name="plus" size={16} />Add experience</button>
               </div>
-            </section>
+            </Collapsible>
 
-            <section className="sec">
-              <div className="sec-head"><h2 className="grow">Education</h2></div>
+            <Collapsible id="profile.edu" className="sec" title="Education" summary={p.education.map((e) => e.school).filter(Boolean).join(" · ") || "None added"}>
               <div className="group">
                 {p.education.map((e, i) => (
                   <button key={i} className="group-row" onClick={() => setSheet({ kind: "edu", index: i })}>
                     <Logo name={e.school || "?"} size={36} />
                     <div className="grow" style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 650 }}>{e.school || "School"}</div>
-                      <div className="small sub">{[[e.degree, e.field].filter(Boolean).join(", "), e.end].filter(Boolean).join(" · ")}</div>
+                      <div className="small sub">{[[e.degree, e.field].filter(Boolean).join(", "), [e.start, e.end].filter(Boolean).join(" – ")].filter(Boolean).join(" · ")}</div>
                     </div>
                     <span className="chev"><Icon name="forward" size={15} /></span>
                   </button>
                 ))}
                 <button className="group-row add-row" onClick={() => setSheet({ kind: "edu", index: -1 })}><Icon name="plus" size={16} />Add education</button>
               </div>
-            </section>
+            </Collapsible>
 
-            <section className="sec">
-              <div className="sec-head"><h2 className="grow">Skills</h2><span className="small sub">{p.skills.length}</span><button className="link small" onClick={() => setSheet({ kind: "skills" })}>Edit</button></div>
+            <Collapsible id="profile.proj" className="sec" defaultOpen={false} title="Projects" summary={(p.projects ?? []).map((x) => x.name).join(" · ") || "None added"} actions={<span className="small sub">{(p.projects ?? []).length}</span>}>
+              <div className="group">
+                {(p.projects ?? []).map((x, i) => (
+                  <button key={i} className="group-row" onClick={() => setSheet({ kind: "proj", index: i })}>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 650 }}>{x.name}{x.subtitle ? ` – ${x.subtitle}` : ""}</div>
+                      <div className="small sub ellipsis">{[x.tech, `${x.bullets.length} bullet${x.bullets.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}</div>
+                    </div>
+                    <span className="chev"><Icon name="forward" size={15} /></span>
+                  </button>
+                ))}
+                <button className="group-row add-row" onClick={() => setSheet({ kind: "proj", index: -1 })}><Icon name="plus" size={16} />Add project</button>
+              </div>
+            </Collapsible>
+
+            <Collapsible id="profile.pub" className="sec" defaultOpen={false} title="Publications & achievements" summary={`${(p.publications ?? []).length} added`} actions={<span className="small sub">{(p.publications ?? []).length}</span>}>
+              <div className="group">
+                {(p.publications ?? []).map((x, i) => (
+                  <button key={i} className="group-row" onClick={() => setSheet({ kind: "pub", index: i })}>
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 650 }} className="ellipsis">{x.title}</div>
+                      <div className="small sub ellipsis">{[x.venue, x.note].filter(Boolean).join(" · ")}</div>
+                    </div>
+                    <span className="chev"><Icon name="forward" size={15} /></span>
+                  </button>
+                ))}
+                <button className="group-row add-row" onClick={() => setSheet({ kind: "pub", index: -1 })}><Icon name="plus" size={16} />Add publication or achievement</button>
+              </div>
+            </Collapsible>
+
+            <Collapsible id="profile.skills" className="sec" title="Skills" summary={p.skills.slice(0, 8).join(", ") + (p.skills.length > 8 ? ` +${p.skills.length - 8}` : "")} actions={<><span className="small sub">{p.skills.length}</span><button className="link small" onClick={() => setSheet({ kind: "skills" })}>Edit</button></>}>
               <div className="card card-pad row wrap" style={{ gap: 7 }}>
-                {p.skills.map((s) => <Tag key={s}>{s}</Tag>)}
+                {(skillsAll ? p.skills : p.skills.slice(0, SKILL_PREVIEW)).map((s) => <Tag key={s}>{s}</Tag>)}
+                {p.skills.length > SKILL_PREVIEW && <button className="link small" aria-expanded={skillsAll} onClick={() => setSkillsAll(!skillsAll)}>{skillsAll ? "Show fewer" : `+${p.skills.length - SKILL_PREVIEW} more`}</button>}
                 {p.skills.length === 0 && <span className="small sub">No skills yet.</span>}
                 <button className="tag tag-orange" style={{ border: 0, cursor: "pointer" }} onClick={() => setSheet({ kind: "skills" })}><Icon name="plus" size={11} />&nbsp;Add</button>
               </div>
-            </section>
+            </Collapsible>
           </div>
         </div>
       )}
 
       {tab === "resumes" && <ResumesTab rows={rows} original={original} list={list} ats={ats} load={load} />}
       {tab === "answers" && <AnswersTab />}
+      </div>
 
       {sheet?.kind === "basics" && <BasicsSheet p={p} onCancel={() => setSheet(null)} onSave={(x) => void save(x, "Details saved")} />}
       {sheet?.kind === "summary" && <SummarySheet p={p} onCancel={() => setSheet(null)} onSave={(x) => void save(x, "Summary saved")} />}
       {sheet?.kind === "skills" && <SkillsSheet p={p} onCancel={() => setSheet(null)} onSave={(x) => void save(x, "Skills saved")} />}
       {sheet?.kind === "exp" && <ExperienceSheet p={p} index={sheet.index} onCancel={() => setSheet(null)} onSave={(x, m) => void save(x, m)} />}
       {sheet?.kind === "edu" && <EducationSheet p={p} index={sheet.index} onCancel={() => setSheet(null)} onSave={(x, m) => void save(x, m)} />}
+      {sheet?.kind === "proj" && <ProjectSheet p={p} index={sheet.index} onCancel={() => setSheet(null)} onSave={(x, m) => void save(x, m)} />}
+      {sheet?.kind === "pub" && <PublicationSheet p={p} index={sheet.index} onCancel={() => setSheet(null)} onSave={(x, m) => void save(x, m)} />}
     </div>
   );
 }
@@ -198,6 +247,10 @@ function BasicsSheet({ p, onCancel, onSave }: { p: Profile; onCancel: () => void
       <FormGroup label="Contact" foot="Used to fill application forms.">
         <FormRow label="Email">{f("email")}</FormRow>
         <FormRow label="Phone">{f("phone")}</FormRow>
+      </FormGroup>
+      <FormGroup label="Mailing address" foot="Only for application forms that ask for a street address and ZIP. City and state come from your location. Kept on this device.">
+        <FormRow label="Street"><input id="p-address" className="input" autoComplete="street-address" placeholder="123 Main St, Apt 4" value={d.address ?? ""} onChange={(e) => setD({ ...d, address: e.target.value })} /></FormRow>
+        <FormRow label="ZIP / postal code"><input id="p-postal" className="input" autoComplete="postal-code" value={d.postal ?? ""} onChange={(e) => setD({ ...d, postal: e.target.value })} /></FormRow>
       </FormGroup>
       <FormGroup label="Links" foot="LinkedIn, GitHub, portfolio. The first one is shown on your resume header.">
         {d.links.map((l, i) => (
@@ -298,7 +351,7 @@ const blankEdu: Education = { school: "", degree: "", field: "", end: "" };
 function EducationSheet({ p, index, onCancel, onSave }: { p: Profile; index: number; onCancel: () => void; onSave: (p: Profile, msg: string) => void }) {
   const isNew = index < 0;
   const [e, setE] = useState<Education>(() => (isNew ? blankEdu : { ...p.education[index] }));
-  const f = (k: keyof Education, ph: string) => <input className="input" placeholder={ph} value={e[k]} onChange={(x) => setE({ ...e, [k]: x.target.value })} />;
+  const f = (k: "school" | "degree" | "field" | "end", ph: string) => <input className="input" placeholder={ph} value={e[k]} onChange={(x) => setE({ ...e, [k]: x.target.value })} />;
   return (
     <Sheet title={isNew ? "New education" : "Edit education"} onCancel={onCancel} canSave={!!e.school.trim()}
       onSave={() => onSave({ ...p, education: isNew ? [...p.education, e] : p.education.map((x, k) => (k === index ? e : x)) }, isNew ? "Education added" : "Education saved")}
@@ -307,7 +360,55 @@ function EducationSheet({ p, index, onCancel, onSave }: { p: Profile; index: num
         <FormRow label="School">{f("school", "University")}</FormRow>
         <FormRow label="Degree">{f("degree", "M.S.")}</FormRow>
         <FormRow label="Field">{f("field", "Computer Science")}</FormRow>
+        <FormRow label="Started"><input className="input" placeholder="Aug 2025" value={e.start ?? ""} onChange={(x) => setE({ ...e, start: x.target.value })} /></FormRow>
         <FormRow label="Graduation">{f("end", "Dec 2026")}</FormRow>
+        <FormRow label="GPA"><input className="input" placeholder="3.9" value={e.gpa ?? ""} onChange={(x) => setE({ ...e, gpa: x.target.value })} /></FormRow>
+      </FormGroup>
+      <FormGroup label="Relevant coursework">
+        <FormRow label="Courses" top><textarea className="input" rows={3} placeholder="Algorithms, Operating Systems, …" value={e.coursework ?? ""} onChange={(x) => setE({ ...e, coursework: x.target.value })} /></FormRow>
+      </FormGroup>
+    </Sheet>
+  );
+}
+
+function ProjectSheet({ p, index, onCancel, onSave }: { p: Profile; index: number; onCancel: () => void; onSave: (p: Profile, msg: string) => void }) {
+  const list = p.projects ?? [];
+  const isNew = index < 0;
+  const [x, setX] = useState<Project>(() => (isNew ? { name: "", subtitle: "", link: "", tech: "", bullets: [] } : { ...list[index] }));
+  const [bullets, setBullets] = useState(() => (isNew ? "" : list[index].bullets.join("\n")));
+  const t = (k: "name" | "subtitle" | "link" | "tech", ph: string) => <input className="input" placeholder={ph} value={x[k] ?? ""} onChange={(e) => setX({ ...x, [k]: e.target.value })} />;
+  const done = (): Project => ({ ...x, bullets: bullets.split("\n").map((b) => b.replace(/^[•\-*]\s*/, "").trim()).filter(Boolean) });
+  return (
+    <Sheet title={isNew ? "New project" : "Edit project"} onCancel={onCancel} canSave={!!x.name.trim()}
+      onSave={() => onSave({ ...p, projects: isNew ? [...list, done()] : list.map((y, k) => (k === index ? done() : y)) }, isNew ? "Project added" : "Project saved")}
+      footer={!isNew && <button className="danger-row" onClick={() => { if (confirm("Delete this project?")) onSave({ ...p, projects: list.filter((_, k) => k !== index) }, "Project deleted"); }}>Delete project</button>}>
+      <FormGroup>
+        <FormRow label="Name">{t("name", "Sprig")}</FormRow>
+        <FormRow label="What it is">{t("subtitle", "On-device AI voice assistant")}</FormRow>
+        <FormRow label="Link">{t("link", "sprig.example.com")}</FormRow>
+        <FormRow label="Built with">{t("tech", "Rust, React, TypeScript")}</FormRow>
+      </FormGroup>
+      <FormGroup label="Bullets" foot="One per line.">
+        <FormRow label="Bullets" top><textarea className="input" rows={6} value={bullets} onChange={(e) => setBullets(e.target.value)} /></FormRow>
+      </FormGroup>
+    </Sheet>
+  );
+}
+
+function PublicationSheet({ p, index, onCancel, onSave }: { p: Profile; index: number; onCancel: () => void; onSave: (p: Profile, msg: string) => void }) {
+  const list = p.publications ?? [];
+  const isNew = index < 0;
+  const [x, setX] = useState<Publication>(() => (isNew ? { title: "", venue: "", note: "", link: "" } : { ...list[index] }));
+  const t = (k: "title" | "venue" | "note" | "link", ph: string) => <input className="input" placeholder={ph} value={x[k] ?? ""} onChange={(e) => setX({ ...x, [k]: e.target.value })} />;
+  return (
+    <Sheet title={isNew ? "New publication or achievement" : "Edit publication or achievement"} onCancel={onCancel} canSave={!!x.title.trim()}
+      onSave={() => onSave({ ...p, publications: isNew ? [...list, x] : list.map((y, k) => (k === index ? x : y)) }, isNew ? "Added" : "Saved")}
+      footer={!isNew && <button className="danger-row" onClick={() => { if (confirm("Delete this entry?")) onSave({ ...p, publications: list.filter((_, k) => k !== index) }, "Deleted"); }}>Delete</button>}>
+      <FormGroup>
+        <FormRow label="Title">{t("title", "Paper or award title")}</FormRow>
+        <FormRow label="Where, when">{t("venue", "IEEE CCWC 2025")}</FormRow>
+        <FormRow label="Your part">{t("note", "First author")}</FormRow>
+        <FormRow label="Link">{t("link", "doi.org/…")}</FormRow>
       </FormGroup>
     </Sheet>
   );

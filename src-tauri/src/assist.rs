@@ -78,6 +78,7 @@ pub fn profile_brief(p: &Profile) -> String {
 const SYSTEM: &str = "You fill in job application questions for a candidate, using only facts in their résumé summary. \
 Write in the first person as the candidate. Rules: \
 1) For a question with choices, the value must be exactly one of the given choices, copied character for character. \
+1b) For a question marked multiple:true (select all that apply), give every choice that the résumé supports, each copied exactly, joined with \" || \". \
 2) For an open question, write a specific, sincere answer of 40 to 110 words, grounded in the résumé and the job; no clichés, no exaggeration. \
 3) For a short factual field (a number, a date, a URL, a name), give just the value. \
 4) If the résumé doesn't support an answer, or you would have to guess a fact about the candidate, return an empty value. Never invent facts. \
@@ -93,7 +94,7 @@ impl AiAssist {
         for f in fields {
             let hit: Option<String> = sqlx::query_scalar("SELECT value FROM ai_answers WHERE qkey = ?").bind(qkey(&f)).fetch_optional(&self.db).await?;
             match hit {
-                Some(v) if f.options.is_empty() || f.options.iter().any(|o| o == &v) => out.push(AiAnswer { id: f.id, value: v }),
+                Some(v) if f.options.is_empty() || v.split("||").all(|p| f.options.iter().any(|o| o.trim() == p.trim())) => out.push(AiAnswer { id: f.id, value: v }),
                 _ => todo.push(f),
             }
         }
@@ -103,11 +104,14 @@ impl AiAssist {
         let open = todo.iter().filter(|f| f.options.is_empty() && f.kind == "text").count() as u32;
         let max_tokens = (250 + open * 220 + todo.len() as u32 * 40).min(2200);
         let fields_json = serde_json::to_string(&todo.iter().map(|f| serde_json::json!({
-            "id": f.id, "question": f.label, "required": f.required,
+            "id": f.id, "question": f.label, "required": f.required, "multiple": f.kind == "multi",
             "choices": if f.options.is_empty() { serde_json::Value::Null } else { serde_json::json!(f.options.iter().take(40).collect::<Vec<_>>()) },
         })).collect::<Vec<_>>())?;
         let user = format!("Employer: {}\nJob: {}\n\nCandidate résumé summary:\n{}\n\nQuestions:\n{}", self.company, self.job, self.profile, fields_json);
-        let ai = Ai { db: &self.db, http: &self.http, cfg: self.cfg.clone(), key: self.key.clone() };
+        // The model and key as they are in Settings now, not when this application started: a change applies at once.
+        let cfg = crate::scan::settings(&self.db).await.map(|s| s.ai).unwrap_or_else(|_| self.cfg.clone());
+        let key = ai::key_async().await.unwrap_or_else(|_| self.key.clone());
+        let ai = Ai { db: &self.db, http: &self.http, cfg, key };
         let reply: Reply = ai.chat_json("apply_answers", SYSTEM, &user, max_tokens).await?;
         let company = self.company.to_lowercase();
         for a in reply.answers {
@@ -116,8 +120,15 @@ impl AiAssist {
             if value.is_empty() {
                 continue;
             }
-            // A choice must be one the page offers.
-            if !f.options.is_empty() && !f.options.iter().any(|o| o.trim().eq_ignore_ascii_case(&value)) {
+            // A choice must be one the page offers; for select-all-that-apply, each part must be, and the rest are dropped.
+            let value = if f.kind == "multi" && !f.options.is_empty() {
+                let parts: Vec<String> = value.split("||").map(|p| p.trim().to_string()).filter(|p| f.options.iter().any(|o| o.trim().eq_ignore_ascii_case(p))).collect();
+                if parts.is_empty() { continue; }
+                parts.join(" || ")
+            } else {
+                value
+            };
+            if f.kind != "multi" && !f.options.is_empty() && !f.options.iter().any(|o| o.trim().eq_ignore_ascii_case(&value)) {
                 continue;
             }
             let specific = company.len() > 2 && (value.to_lowercase().contains(&company) || f.label.to_lowercase().contains(&company));
